@@ -67,6 +67,17 @@ public struct SharedStore: Sendable {
         let path = directory.appendingPathComponent(name)
         if FileManager.default.fileExists(atPath: path.path) { try FileManager.default.removeItem(at: path) }
     }
+    func recordKeyboardToolbarPaste(_ trace: KeyboardToolbarPasteTrace) throws {
+        try locked {
+            let name = "keyboard-toolbar-paste.json"
+            let cutoff = Date().addingTimeInterval(-24 * 60 * 60)
+            let existing = (try? read([KeyboardToolbarPasteTrace].self, name)) ?? []
+            let current = (existing + [trace]).filter { $0.clickedAt >= cutoff }
+                .sorted { $0.clickedAt < $1.clickedAt }.suffix(24)
+            try write(Array(current), name)
+        }
+    }
+
     func geminiCallMode() throws -> GeminiCallMode {
         try locked { try read(GeminiCallMode.self, "gemini-call-mode.json") ?? .ordinary }
     }

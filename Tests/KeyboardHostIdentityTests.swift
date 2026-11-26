@@ -592,6 +592,161 @@ import UIKit
         #expect(host.writes == 0 && host.deletes == 0 && !model.canUndoHostInsertion)
     }
 
+    @Test func foregroundPasteRecoversOnTheOriginalTapWhenDocumentAppearsLate() async throws {
+        try Host.installObjectiveCGetter()
+        let host = Host(), local = try store()
+        defer { try? FileManager.default.removeItem(at: local.directory) }
+        host.text = "公开前文后文"; host.caret = 4
+        var clipboard = "A"
+        var generation = 1
+        var reads = 0
+        let model = StandaloneKeyboardCoordinator(proxy: { host }, fullAccess: { true }, localStore: local,
+            readClipboardForExplicitEntry: { reads += 1; return clipboard },
+            pasteboardChangeCount: { generation })
+        model.activate(); model.pasteText()
+        #expect(host.text == "公开前文A后文" && host.writes == 1)
+        model.deactivate()
+        clipboard = "B"; generation += 1
+        host.rawIdentifier = nil
+        model.activate()
+        model.pasteText()
+        #expect(host.writes == 1)
+        host.rawIdentifier = NSUUID()
+        model.hostChanged(selectionChanged: true)
+        try await Task.sleep(for: .milliseconds(140))
+        #expect(host.text == "公开前文AB后文" && host.writes == 2 && host.deletes == 0)
+        #expect(reads == 2 && model.canTranslate)
+    }
+
+    @Test func rapidForegroundPasteUsesExactlyOneSnapshotPerTapAcrossTenResumes() async throws {
+        try Host.installObjectiveCGetter()
+        let host = Host(), local = try store()
+        defer { try? FileManager.default.removeItem(at: local.directory) }
+        host.text = "前后"; host.caret = 1
+        var clipboard = "", generation = 0, reads = 0
+        var traces: [KeyboardToolbarPasteTrace] = []
+        let model = StandaloneKeyboardCoordinator(proxy: { host }, fullAccess: { true }, localStore: local,
+            readClipboardForExplicitEntry: { reads += 1; return clipboard },
+            pasteboardChangeCount: { generation }, recordToolbarPaste: { traces.append($0) })
+        for index in 0..<10 {
+            generation += 1; clipboard = "样例\(index)🙂"
+            host.rawIdentifier = nil
+            model.activate(); model.pasteText()
+            host.rawIdentifier = NSUUID()
+            model.hostChanged(selectionChanged: true)
+            try await Task.sleep(for: .milliseconds(110))
+            #expect(host.writes == index + 1)
+            #expect(model.hostPendingInput == nil && model.canTranslate)
+            model.deactivate()
+        }
+        let middle = (0..<10).map { "样例\($0)🙂" }.joined()
+        #expect(host.text == "前" + middle + "后" && reads == 10 && host.deletes == 0)
+        #expect(Set(traces.map(\.traceID)).count == 10)
+        #expect(traces.allSatisfy { $0.outcome == .inserted && !$0.atClick.documentIdentified &&
+            $0.atEnd.documentBound && $0.recheckMilliseconds != nil && $0.clipboardVersionChanged == false })
+    }
+
+    @Test func clipboardChangeDuringWaitOrSystemReadNeverWritesAndTheNextTapRecovers() async throws {
+        try Host.installObjectiveCGetter()
+        let host = Host(), local = try store()
+        defer { try? FileManager.default.removeItem(at: local.directory) }
+        var generation = 1, reads = 0
+        var clipboard = "A"
+        var changeInGetter = false
+        var traces: [KeyboardToolbarPasteTrace] = []
+        let model = StandaloneKeyboardCoordinator(proxy: { host }, fullAccess: { true }, localStore: local,
+            readClipboardForExplicitEntry: {
+                reads += 1
+                if changeInGetter { generation += 1 }
+                return clipboard
+            }, pasteboardChangeCount: { generation }, recordToolbarPaste: { traces.append($0) })
+        host.rawIdentifier = nil
+        model.activate(); model.pasteText()
+        generation += 1; clipboard = "B"
+        host.rawIdentifier = NSUUID(); model.hostChanged()
+        try await Task.sleep(for: .milliseconds(110))
+        #expect(host.writes == 0 && reads == 0 && model.hostPendingInput == nil)
+        changeInGetter = true
+        model.pasteText()
+        #expect(host.writes == 0 && reads == 1 && model.hostPendingInput == nil)
+        changeInGetter = false
+        model.pasteText()
+        #expect(host.text == "B" && host.writes == 1 && reads == 2)
+        #expect(traces.map(\.outcome) == [.clipboardChanged, .clipboardChanged, .inserted])
+    }
+
+    @Test func supersededOrHiddenToolbarPasteCannotWriteAfterAReopen() async throws {
+        try Host.installObjectiveCGetter()
+        let host = Host(), local = try store()
+        defer { try? FileManager.default.removeItem(at: local.directory) }
+        var generation = 1
+        var clipboard = "A"
+        var reads = 0
+        var traces: [KeyboardToolbarPasteTrace] = []
+        let model = StandaloneKeyboardCoordinator(proxy: { host }, fullAccess: { true }, localStore: local,
+            readClipboardForExplicitEntry: { reads += 1; return clipboard },
+            pasteboardChangeCount: { generation }, recordToolbarPaste: { traces.append($0) })
+        host.rawIdentifier = nil
+        model.activate(); model.pasteText()
+        generation += 1; clipboard = "B"
+        model.pasteText()
+        model.deactivate()
+        host.rawIdentifier = NSUUID(); model.activate()
+        try await Task.sleep(for: .milliseconds(110))
+        #expect(reads == 0 && host.writes == 0)
+        model.pasteText()
+        #expect(host.text == "B" && reads == 1 && host.writes == 1)
+        #expect(traces.map(\.outcome) == [.superseded, .inactive, .inserted])
+    }
+
+    @Test func aSecondCaretOrFieldDuringRecheckCannotInheritAnEarlierPaste() async throws {
+        try Host.installObjectiveCGetter()
+        let first = Host(), second = Host(), local = try store()
+        defer { try? FileManager.default.removeItem(at: local.directory) }
+        var host = first
+        first.text = "公开前后"; first.caret = 2
+        second.text = first.text; second.caret = 2
+        var reads = 0
+        var traces: [KeyboardToolbarPasteTrace] = []
+        let model = StandaloneKeyboardCoordinator(proxy: { host }, fullAccess: { true }, localStore: local,
+            readClipboardForExplicitEntry: { reads += 1; return "样例" },
+            pasteboardChangeCount: { 1 }, recordToolbarPaste: { traces.append($0) })
+        first.rawIdentifier = nil
+        model.activate(); model.pasteText()
+        first.rawIdentifier = NSUUID(); model.hostChanged(selectionChanged: true)
+        host = second; model.hostChanged(selectionChanged: true)
+        try await Task.sleep(for: .milliseconds(110))
+        #expect(first.writes == 0 && second.writes == 0 && reads == 0)
+        #expect(traces.map(\.outcome) == [.positionChanged])
+        model.pasteText()
+        #expect(second.text == "公开样例前后" && second.writes == 1 && reads == 1)
+    }
+
+    @Test func unavailableCaretAndUnconfirmedPinyinRemainProtected() async throws {
+        try Host.installObjectiveCGetter()
+        let host = Host(), local = try store()
+        defer { try? FileManager.default.removeItem(at: local.directory) }
+        let dict = try #require(Bundle.main.url(forResource: "dict_pinyin", withExtension: "dat"))
+        var reads = 0
+        var traces: [KeyboardToolbarPasteTrace] = []
+        let model = StandaloneKeyboardCoordinator(proxy: { host }, fullAccess: { true }, localStore: local,
+            dictionaryURL: dict, readClipboardForExplicitEntry: { reads += 1; return "普通粘贴" },
+            pasteboardChangeCount: { 1 }, recordToolbarPaste: { traces.append($0) })
+        host.rawIdentifier = nil
+        model.activate(); model.pasteText()
+        try await Task.sleep(for: .milliseconds(110))
+        #expect(model.notice == "输入框位置无法确认，未粘贴。" && reads == 0 && host.writes == 0)
+        host.rawIdentifier = NSUUID(); model.hostChanged()
+        model.type("n")
+        model.deactivate(); model.activate()
+        #expect(model.compositionText == "n")
+        model.pasteText()
+        #expect(model.compositionText == "n" && reads == 0 && host.writes == 0)
+        model.backspace(); model.pasteText()
+        #expect(host.text == "普通粘贴" && reads == 1 && host.writes == 1)
+        #expect(traces.map(\.outcome) == [.documentUnavailable, .composing, .inserted])
+    }
+
     @Test func plainPasteCommitsLiteralTextToTheActiveEditorWithoutReceiving() throws {
         try Host.installObjectiveCGetter()
         let host = Host(), local = try store()

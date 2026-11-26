@@ -6,7 +6,9 @@ A custom iPhone keyboard for typing and translating in the same text field. Type
 
 ![AI Translate Keyboard in a blank Notes document on an iPhone, showing the translation toolbar and alphabetic key grid](docs/images/keyboard-on-device.png)
 
-The screenshot shows the keyboard on an iPhone running 0.8.4 (Build 107). Build 108 adds the email-domain suggestion ribbon after you type an address name followed by `@`.
+**Current source version** 0.8.4 (Build 109). Toolbar paste can now recheck the input field during the same tap when you return quickly from another app. See the [changelog](CHANGELOG.md).
+
+The screenshot shows the keyboard running Build 107. The email-domain suggestion ribbon introduced in Build 108 appears after you type an address name followed by `@`.
 
 ## What you can do
 

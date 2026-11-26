@@ -1,5 +1,55 @@
-#if canImport(UIKit)
 import Foundation
+
+/// Content-free trace of one explicit press of the keyboard toolbar Paste button.
+struct KeyboardToolbarPasteTrace: Codable, Sendable {
+    enum Outcome: String, Codable, Sendable {
+        case inserted, inactive, blockedEditingState, composing, fullAccessRequired
+        case proxyUnavailable, documentUnavailable, documentChanged, caretUnavailable, positionChanged, recheckExpired
+        case clipboardChanged, clipboardVersionUnavailable, clipboardUnavailable, invalidText, newlineOnly
+        case superseded, localWriteFailed, writeUnverified
+    }
+
+    struct HostSample: Codable, Sendable {
+        let extensionActive: Bool
+        let stateVersion: UInt64
+        let proxyAvailable: Bool
+        let documentIdentified: Bool
+        let documentBound: Bool
+        let beforeAvailable: Bool
+        let afterAvailable: Bool
+        let caretConfirmed: Bool
+        let hasSelection: Bool?
+
+        init(active: Bool, version: UInt64, point: KeyboardInsertionPoint?, bound: UUID?) {
+            extensionActive = active
+            stateVersion = version
+            proxyAvailable = point != nil
+            documentIdentified = point?.snapshot.documentID != nil
+            documentBound = documentIdentified && point?.snapshot.documentID == bound
+            beforeAvailable = point?.snapshot.before != nil
+            afterAvailable = point?.snapshot.after != nil
+            caretConfirmed = point?.canInsertWithoutReplacingSelection == true
+            hasSelection = documentIdentified ? point?.snapshot.hasSelection : nil
+        }
+    }
+
+    let traceID: UUID
+    let clickedAt: Date
+    let atClick: HostSample
+    let atEnd: HostSample
+    let clipboardVersionChanged: Bool?
+    let recheckMilliseconds: Double?
+    let elapsedMilliseconds: Double
+    let outcome: Outcome
+
+    static func record(_ trace: Self) {
+        Task.detached(priority: .utility) {
+            try? SharedStore.live().recordKeyboardToolbarPaste(trace)
+        }
+    }
+}
+
+#if canImport(UIKit)
 import UIKit
 
 /// One short-lived, content-free sample of the real system paste control.

@@ -210,6 +210,24 @@ enum KeyboardReturnAction: Equatable {
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let readSendSettings: () throws -> TranslationSettings
     @ObservationIgnored private let inlineTranslator: (@MainActor (TranslationRequest) async throws -> TranslationResult)?
+    private struct ToolbarPaste {
+        let id = UUID()
+        let clickedAt: Date
+        let started: ContinuousClock.Instant
+        let initial: KeyboardInsertionPoint?
+        let atClick: KeyboardToolbarPasteTrace.HostSample
+        let clipboardVersion: Int?
+        let draftRevision: UUID
+        let mode: KeyboardInteractionState
+        var observed: KeyboardInsertionPoint?
+        var targetChanged = false
+        var clipboardUnchanged: Bool?
+        var recheckMilliseconds: Double?
+    }
+    @ObservationIgnored private var toolbarPasteActive = false
+    @ObservationIgnored private var pendingToolbarPaste: ToolbarPaste?
+    @ObservationIgnored private var toolbarPasteTask: Task<Void, Never>?
+    @ObservationIgnored private let recordToolbarPaste: (KeyboardToolbarPasteTrace) -> Void
     @ObservationIgnored private var transient: KeyboardTransientStore?
     @ObservationIgnored private var previewStore: KeyboardPreviewStore?
     @ObservationIgnored private var previewCacheID: UUID?
@@ -228,6 +246,7 @@ enum KeyboardReturnAction: Equatable {
          userSelectedRecent _: @escaping () -> Void = {},
          userResumedRecent _: @escaping () -> Void = {},
          pasteboardChangeCount: @escaping () -> Int? = { nil },
+         recordToolbarPaste: @escaping (KeyboardToolbarPasteTrace) -> Void = KeyboardToolbarPasteTrace.record,
          now: @escaping () -> Date = { Date() },
          readSendSettings: @escaping () throws -> TranslationSettings = { try SharedStore.live().settings() },
          inlineTranslator: (@MainActor (TranslationRequest) async throws -> TranslationResult)? = nil) {
@@ -235,6 +254,7 @@ enum KeyboardReturnAction: Equatable {
         self.nativeHostComposition = nativeHostComposition
         self.readClipboardForExplicitEntry = readClipboardForExplicitEntry
         self.pasteboardChangeCount = pasteboardChangeCount
+        self.recordToolbarPaste = recordToolbarPaste
         self.now = now
         self.readSendSettings = readSendSettings
         self.inlineTranslator = inlineTranslator
@@ -388,6 +408,7 @@ enum KeyboardReturnAction: Equatable {
         return engine.candidatePage(offset: offset, limit: boundedLimit)
     }
     func activate() {
+        toolbarPasteActive = true
         activate(documentID: currentDocumentID)
         refresh()
     }
@@ -424,7 +445,7 @@ enum KeyboardReturnAction: Equatable {
                                              now: now())
         // viewWillAppear/viewDidAppear can activate the same visible session
         // repeatedly. Clipboard metadata is sampled only for a genuine reopen.
-        let currentToolbarPasteboardCount = activation != .sameSession && toolbar?.receiveSelected == true
+        let currentToolbarPasteboardCount = pendingToolbarPaste == nil && activation != .sameSession && toolbar?.receiveSelected == true
             ? pasteboardChangeCount() : nil
         if activation != .sameSession {
             nativeHostMark = nil
@@ -484,8 +505,10 @@ enum KeyboardReturnAction: Equatable {
         }
         updateCandidates()
         syncQuickReceiveScope(try? currentPoint())
-        restoreQuickReceiveToolbar(toolbar, currentCount: currentToolbarPasteboardCount,
-                                   reopened: activation != .sameSession)
+        if pendingToolbarPaste == nil {
+            restoreQuickReceiveToolbar(toolbar, currentCount: currentToolbarPasteboardCount,
+                                       reopened: activation != .sameSession)
+        }
     }
     private func restoreQuickReceiveToolbar(_ preference: KeyboardToolbarPreference?,
                                             currentCount: Int?, reopened: Bool) {
@@ -738,53 +761,174 @@ enum KeyboardReturnAction: Equatable {
         }
     }
     func pasteText() {
+        let clickedAt = now(), started = ContinuousClock.now
+        if let previous = pendingToolbarPaste { finishToolbarPaste(previous.id, .superseded) }
         retainedInlineTranslation = nil
         inlineSendNotice = nil
-        guard canEdit, !inlineWorking, !quickReceivePresented, !languagePicker else { return }
-        guard !hasComposition, state != .hostEditing || nativeHostMark == nil else {
-            notice = "请先确认当前拼音，再粘贴。"
-            return
-        }
-        guard fullAccessProvider() else { notice = "请先允许键盘完全访问，再粘贴。"; return }
-
-        let originalMode = state
-        let revision = draft.revision
-        // The toolbar Paste always targets the focused host editor, never the
-        // keyboard's independent AI translation draft (in either send mode).
         let point = try? currentPoint()
-        guard let id = point?.snapshot.documentID, id == lifecycle.activeDocumentID else {
-            notice = "输入框位置无法确认，未粘贴。"
-            return
+        let issue = toolbarPastePreflight()
+        let paste = ToolbarPaste(clickedAt: clickedAt, started: started, initial: point, atClick: toolbarPasteSample(at: point),
+                                clipboardVersion: issue == nil ? pasteboardChangeCount() : nil,
+                                draftRevision: draft.revision, mode: state)
+        pendingToolbarPaste = paste
+        if let issue { finishToolbarPaste(paste.id, issue); return }
+
+        // A foreground/host callback and this tap do not have to arrive in
+        // order. Once, let UIKit publish the caret for this visible activation.
+        if let point, pasteTargetIssue(point) == nil, point.snapshot.documentID == lifecycle.activeDocumentID {
+            completeToolbarPaste(paste.id, at: point)
+        } else {
+            toolbarPasteTask = Task { @MainActor [weak self] in
+                do { try await Task.sleep(for: .milliseconds(55)) } catch { return }
+                self?.recheckToolbarPaste(paste.id)
+            }
         }
-        guard let text = readClipboardForExplicitEntry(), !text.isEmpty else {
-            notice = "没有可粘贴的文字，或未允许粘贴。"
-            return
-        }
-        guard canEdit, !inlineWorking, !quickReceivePresented, !languagePicker,
-              state == originalMode, !hasComposition, draft.revision == revision,
-              point == (try? currentPoint()) else {
-            notice = "输入位置已改变，未粘贴。"
-            return
-        }
-        guard text.utf8.count <= 64 * 1024, !text.contains("\0") else {
-            notice = "剪贴板文字过长或包含不支持的字符，未粘贴。"
-            return
-        }
-        // A newline-only insert can act as Return in some chat fields.
-        guard !text.allSatisfy(\.isNewline) else { notice = "剪贴板只有换行，未粘贴。"; return }
-        do {
-            if originalMode == .aiComposing {
-                // Retain any independent AI draft; switch only the insertion
-                // destination to the current host field for this explicit paste.
-                enterHostEditing()
-                guard state == .hostEditing, point == (try? currentPoint()), canEdit else {
-                    throw TranslationFailure.unavailable("输入位置已改变，未粘贴。")
+    }
+
+    private func toolbarPastePreflight() -> KeyboardToolbarPasteTrace.Outcome? {
+        guard toolbarPasteActive else { return .inactive }
+        guard !recentMode, !draftConflict, !draft.hasUnverifiedInsertion, hostPendingInput == nil,
+              state == .aiComposing || state == .hostEditing,
+              !inlineWorking, !quickReceivePresented, !languagePicker else { return .blockedEditingState }
+        guard !hasComposition, nativeHostMark == nil else { return .composing }
+        return fullAccessProvider() ? nil : .fullAccessRequired
+    }
+
+    private func pasteTargetIssue(_ point: KeyboardInsertionPoint?) -> KeyboardToolbarPasteTrace.Outcome? {
+        guard let point else { return .proxyUnavailable }
+        guard point.snapshot.documentID != nil else { return .documentUnavailable }
+        // Bounded left/right context describes the caret; full-field
+        // completeness is only needed by translation replacement.
+        return point.canInsertWithoutReplacingSelection || point.snapshot.hasSelection ? nil : .caretUnavailable
+    }
+
+    private func recheckToolbarPaste(_ id: UUID) {
+        guard var paste = pendingToolbarPaste, paste.id == id else { return }
+        let elapsed = Self.pasteMilliseconds(since: paste.started)
+        paste.recheckMilliseconds = elapsed
+        pendingToolbarPaste = paste
+        // iOS can suspend the extension. Never run a delayed tap on a much
+        // later foreground, even if it happens to expose the same text.
+        guard elapsed <= 250 else { finishToolbarPaste(id, .recheckExpired); return }
+        if let issue = toolbarPastePreflight() { finishToolbarPaste(id, issue); return }
+        guard !paste.targetChanged else { finishToolbarPaste(id, .positionChanged); return }
+        guard paste.clipboardVersion != nil else { finishToolbarPaste(id, .clipboardVersionUnavailable); return }
+        let current = try? currentPoint()
+        if let issue = pasteTargetIssue(current) { finishToolbarPaste(id, issue); return }
+        guard let current, let documentID = current.snapshot.documentID else { return }
+        if let initial = paste.initial {
+            if let initialID = initial.snapshot.documentID, initialID != documentID {
+                finishToolbarPaste(id, .documentChanged); return
+            }
+            // When UIKit omitted the ID but supplied readable context, retain
+            // that position as evidence. Unavailable context is never reused.
+            let sample = initial.snapshot
+            if sample.before?.isEmpty == false || sample.after?.isEmpty == false || sample.hasSelection || !initial.hasText {
+                let after = current.snapshot
+                guard sample.before == after.before, sample.after == after.after, sample.selected == after.selected else {
+                    finishToolbarPaste(id, .positionChanged); return
                 }
             }
+        }
+        guard paste.observed.map({ $0 == current }) != false,
+              paste.draftRevision == draft.revision, paste.mode == state else {
+            finishToolbarPaste(id, .positionChanged); return
+        }
+        // Synchronize the same live host before any clipboard read. This uses
+        // the already verified snapshot and also restores hostHasText.
+        refreshHostControls(using: current)
+        guard pendingToolbarPaste?.id == id, paste.draftRevision == draft.revision, paste.mode == state,
+              current == (try? currentPoint()), documentID == lifecycle.activeDocumentID else {
+            finishToolbarPaste(id, .positionChanged); return
+        }
+        completeToolbarPaste(id, at: current)
+    }
+
+    private func completeToolbarPaste(_ id: UUID, at point: KeyboardInsertionPoint) {
+        guard let paste = pendingToolbarPaste, paste.id == id else { return }
+        if let issue = toolbarPastePreflight() { finishToolbarPaste(id, issue); return }
+        guard canEdit, lifecycle.activeDocumentID == point.snapshot.documentID else {
+            finishToolbarPaste(id, .positionChanged); return
+        }
+        let stateVersion = hostChangeCount
+        guard paste.clipboardVersion == pasteboardChangeCount() else {
+            finishToolbarPaste(id, .clipboardChanged, clipboardChanged: true); return
+        }
+        pendingToolbarPaste?.clipboardUnchanged = paste.clipboardVersion.map { _ in true }
+        let text = readClipboardForExplicitEntry()
+        // The system may show a paste-permission prompt inside the getter.
+        // Absence or a new UUID means this tap no longer owns the operation.
+        guard pendingToolbarPaste?.id == id else { return }
+        guard paste.clipboardVersion == pasteboardChangeCount() else {
+            finishToolbarPaste(id, .clipboardChanged, clipboardChanged: true); return
+        }
+        guard toolbarPastePreflight() == nil, canEdit, paste.mode == state,
+              paste.draftRevision == draft.revision, stateVersion == hostChangeCount,
+              point == (try? currentPoint()) else { finishToolbarPaste(id, .positionChanged); return }
+        guard let text, !text.isEmpty else { finishToolbarPaste(id, .clipboardUnavailable); return }
+        guard text.utf8.count <= 64 * 1024, !text.contains("\0") else { finishToolbarPaste(id, .invalidText); return }
+        // A newline-only insert can act as Return in some chat fields.
+        guard !text.allSatisfy(\.isNewline) else { finishToolbarPaste(id, .newlineOnly); return }
+        do {
+            if paste.mode == .aiComposing { enterHostEditing() }
+            guard pendingToolbarPaste?.id == id, state == .hostEditing, canEdit,
+                  stateVersion == hostChangeCount, point == (try? currentPoint()) else {
+                finishToolbarPaste(id, .positionChanged); return
+            }
             try rememberSendToolbarSelection()
-            try commitHostText(text, expectedPoint: point, isExplicitToolbarPaste: true)
+            guard paste.clipboardVersion == pasteboardChangeCount() else {
+                finishToolbarPaste(id, .clipboardChanged, clipboardChanged: true); return
+            }
+            let inserted = try commitHostText(text, expectedPoint: point, isExplicitToolbarPaste: true)
             page = 0; updateCandidates()
-        } catch { notice = error.localizedDescription }
+            finishToolbarPaste(id, inserted ? .inserted : (hostPendingInput == nil ? .positionChanged : .writeUnverified))
+        } catch {
+            finishToolbarPaste(id, .localWriteFailed)
+        }
+    }
+
+    private func observeToolbarPaste(at point: KeyboardInsertionPoint?) {
+        guard let paste = pendingToolbarPaste, toolbarPasteTask != nil else { return }
+        if let seen = paste.observed, point != seen {
+            pendingToolbarPaste?.targetChanged = true
+        } else if paste.observed == nil, let point, pasteTargetIssue(point) == nil {
+            pendingToolbarPaste?.observed = point
+        }
+    }
+
+    private func toolbarPasteSample(at point: KeyboardInsertionPoint?) -> KeyboardToolbarPasteTrace.HostSample {
+        .init(active: toolbarPasteActive, version: hostChangeCount, point: point, bound: lifecycle.activeDocumentID)
+    }
+
+    private static func pasteMilliseconds(since started: ContinuousClock.Instant) -> Double {
+        let elapsed = started.duration(to: .now).components
+        return Double(elapsed.seconds) * 1_000 + Double(elapsed.attoseconds) / 1_000_000_000_000_000
+    }
+
+    private func finishToolbarPaste(_ id: UUID, _ outcome: KeyboardToolbarPasteTrace.Outcome,
+                                    clipboardChanged: Bool? = nil) {
+        guard let paste = pendingToolbarPaste, paste.id == id else { return }
+        pendingToolbarPaste = nil
+        toolbarPasteTask?.cancel(); toolbarPasteTask = nil
+        recordToolbarPaste(.init(traceID: id, clickedAt: paste.clickedAt, atClick: paste.atClick,
+                                 atEnd: toolbarPasteSample(at: try? currentPoint()),
+                                 clipboardVersionChanged: clipboardChanged ?? paste.clipboardUnchanged.map { !$0 },
+                                 recheckMilliseconds: paste.recheckMilliseconds,
+                                 elapsedMilliseconds: Self.pasteMilliseconds(since: paste.started), outcome: outcome))
+        switch outcome {
+        case .proxyUnavailable, .documentUnavailable, .caretUnavailable, .recheckExpired:
+            notice = "输入框位置无法确认，未粘贴。"
+        case .documentChanged, .positionChanged:
+            notice = "输入位置已改变，未粘贴。"
+        case .composing: notice = "请先确认当前拼音，再粘贴。"
+        case .fullAccessRequired: notice = "请先允许键盘完全访问，再粘贴。"
+        case .clipboardChanged: notice = "剪贴板已更新，本次未粘贴。"
+        case .clipboardVersionUnavailable, .clipboardUnavailable: notice = "没有可粘贴的文字，或未允许粘贴。"
+        case .invalidText: notice = "剪贴板文字过长或包含不支持的字符，未粘贴。"
+        case .newlineOnly: notice = "剪贴板只有换行，未粘贴。"
+        case .localWriteFailed: notice = "无法保存粘贴状态，原文保留。"
+        default: break
+        }
     }
 
     /// Routes a visible letter key. Chinese Shift deliberately emits literal
@@ -1706,7 +1850,17 @@ enum KeyboardReturnAction: Equatable {
         // Every operation after the durable record is consumed exactly once, even
         // if readback/persistence fails. A false readback NEVER triggers a retry.
         do {
-            guard document.point == before else { throw TranslationFailure.unavailable("输入位置已改变，文字保留待核对。") }
+            guard document.point == before else {
+                if isExplicitToolbarPaste {
+                    // The durable reservation exists, but the proxy has not
+                    // been called. Release it so a fresh tap can recover.
+                    let reservation = hostPendingInput
+                    hostPendingInput = nil
+                    do { try save() } catch { hostPendingInput = reservation; throw error }
+                    return false
+                }
+                throw TranslationFailure.unavailable("输入位置已改变，文字保留待核对。")
+            }
             invalidateHostUndo()
             inlineAnchor = nil
             applying = true
@@ -1887,6 +2041,8 @@ enum KeyboardReturnAction: Equatable {
         updateCandidates()
     }
     func deactivate() {
+        toolbarPasteActive = false
+        if let paste = pendingToolbarPaste { finishToolbarPaste(paste.id, .inactive) }
         emailDomains = .init()
         semanticEmojiOffer = nil
         cancelBackspacePress()
@@ -1986,6 +2142,7 @@ enum KeyboardReturnAction: Equatable {
         let current = proxy()
         hostReturnKeyType = current?.returnKeyType
         let snapshot = readback ?? current.map { point(for: $0) }
+        observeToolbarPaste(at: snapshot)
         // UIKit can echo our own insertion. Keep its offer only while the
         // same verified cursor, document and selection are still observable.
         if case .host(let offeredPoint)? = semanticEmojiOffer?.scope, offeredPoint != snapshot {
@@ -2005,7 +2162,7 @@ enum KeyboardReturnAction: Equatable {
             if abandonedInlineTranslation { reportInlineSend("输入框已切换，请重新翻译。") }
         }
         syncQuickReceiveScope(snapshot)
-        if (try? local?.loadToolbarPreference())?.receiveSelected == true,
+        if pendingToolbarPaste == nil, (try? local?.loadToolbarPreference())?.receiveSelected == true,
            canShowQuickReceive, quickReceivePoint != nil {
             // Scope/document callbacks may rebuild the panel without being a
             // new clipboard-reopen event. Restore presentation only; activate()
