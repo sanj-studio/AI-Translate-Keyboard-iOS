@@ -1,0 +1,239 @@
+{
+  "name": "AOSP PinyinIME native decoder and dictionary",
+  "repository": "https://android.googlesource.com/platform/packages/inputmethods/PinyinIME",
+  "commit": "49aebad1c1cfbbcaa9288ffed5161e79e57c3679",
+  "commitDate": "2014-05-14",
+  "license": "Apache-2.0",
+  "licenseFile": "NOTICE",
+  "binaryLicenseFile": "Resources/PinyinDecoder-NOTICE.txt",
+  "upstreamSingletonAPIOmitted": "jni/share/pinyinime.cpp",
+  "appleBridge": [
+    "src/aict_pinyin.cpp",
+    "include/aict_pinyin.h",
+    "include/module.modulemap"
+  ],
+  "modifications": "See PORTING.md; upstream copyrights retained in every source file.",
+  "files": [
+    {
+      "path": "src/dictbuilder.cpp",
+      "upstreamPath": "jni/share/dictbuilder.cpp",
+      "upstreamSHA256": "e1b0cb286b7ab4bb69c78ba17c25e4db8babb7028483e3c0bf991082a89761cf",
+      "vendoredSHA256": "2afffdd1187fe285894cb13dc5c26a5ab2d04b6d7aa0d175f5ad2e78cc582ba5"
+    },
+    {
+      "path": "src/dictlist.cpp",
+      "upstreamPath": "jni/share/dictlist.cpp",
+      "upstreamSHA256": "edf1db7b01b1c440235423723505b2a1ab5e212bbb4d5bdd055dd6f018b4cb46",
+      "vendoredSHA256": "a38f978c90c7e1e344f91e3c41238df9cf72961d0b34072c3f9e11818c6d3c00"
+    },
+    {
+      "path": "src/dicttrie.cpp",
+      "upstreamPath": "jni/share/dicttrie.cpp",
+      "upstreamSHA256": "9578841203c491d540a7d86d39124d238c74614a03ff469e1fcde7e8220855c7",
+      "vendoredSHA256": "72f15b08c436a766cc9b71aee1e3c1d7142dd253abbb879adf0c4b9a346654f7"
+    },
+    {
+      "path": "src/lpicache.cpp",
+      "upstreamPath": "jni/share/lpicache.cpp",
+      "upstreamSHA256": "b61f8175d834a976bde9e8faac8d074784b12011429ce4ad48bdb24fd9efbd47",
+      "vendoredSHA256": "544836258c4954563d1fb5fb8833654d8f261e38fef93a3c5d2f4e1de799ba0c"
+    },
+    {
+      "path": "src/matrixsearch.cpp",
+      "upstreamPath": "jni/share/matrixsearch.cpp",
+      "upstreamSHA256": "1cb744bd5d4ea9851586e3fd08940cf443786c0c259380043fb73b104b70524d",
+      "vendoredSHA256": "44af9da1906e99fe8a981fcda0d3b700e1f9c58b70ce0b6e2a9365ad3eaea3b5"
+    },
+    {
+      "path": "src/mystdlib.cpp",
+      "upstreamPath": "jni/share/mystdlib.cpp",
+      "upstreamSHA256": "753725a943da62462feeaa33d9f7c0c2aa1083bfc7b256299663b63567760c37",
+      "vendoredSHA256": "753725a943da62462feeaa33d9f7c0c2aa1083bfc7b256299663b63567760c37"
+    },
+    {
+      "path": "src/ngram.cpp",
+      "upstreamPath": "jni/share/ngram.cpp",
+      "upstreamSHA256": "12cee247ea8077da7233cacbd61affbb939c6a208be00ae82687cd4716e31042",
+      "vendoredSHA256": "34fd5b7b2de39983d55aa43b457356e6ffbf3d700fdfa8944f08a0e53ab20e32"
+    },
+    {
+      "path": "src/searchutility.cpp",
+      "upstreamPath": "jni/share/searchutility.cpp",
+      "upstreamSHA256": "72b5b4de7065b675cd7d2dd50e2ece9a25cded2d4359865e943ae832994f7d73",
+      "vendoredSHA256": "dd21a3db799c7ead26cef3c5ff12dc21efd391c47dd4c3457dcf9913e0091fca"
+    },
+    {
+      "path": "src/spellingtable.cpp",
+      "upstreamPath": "jni/share/spellingtable.cpp",
+      "upstreamSHA256": "c9dc7ea1f72b44047a0c75703b23ec02041bdc7820338c224d1051e41d9d600e",
+      "vendoredSHA256": "b239093e2b39115a81737087f66257f204f2edfdeab76e760788363b1901339e"
+    },
+    {
+      "path": "src/spellingtrie.cpp",
+      "upstreamPath": "jni/share/spellingtrie.cpp",
+      "upstreamSHA256": "c3419b3219ca76816fba674c5e11b84d83e3ebfe9991638b9ba833c1dc37aa59",
+      "vendoredSHA256": "01358a9ceef59e1d9763f043862a3c94e660d2b7412d75eb032085949b14a919"
+    },
+    {
+      "path": "src/splparser.cpp",
+      "upstreamPath": "jni/share/splparser.cpp",
+      "upstreamSHA256": "33c150844d15e36474e3da12eb2d36efd23645a658d49f8ebaf529bf1223b03d",
+      "vendoredSHA256": "01290275030136e88b5ee804355f60b869f3efb0b5d449a5e6f6071c176ede59"
+    },
+    {
+      "path": "src/sync.cpp",
+      "upstreamPath": "jni/share/sync.cpp",
+      "upstreamSHA256": "62ec48ce9592a2a010494aed125f122019f0b801d23e44b6a54e27db14aab09b",
+      "vendoredSHA256": "2a659340405db299cb2c5dc0fb2f388d49a2c02370bf68d71c7b38b28b17d963"
+    },
+    {
+      "path": "src/userdict.cpp",
+      "upstreamPath": "jni/share/userdict.cpp",
+      "upstreamSHA256": "dab022028d2f299a03f697a1015a4e391f1371877ab4dcfd7b7962b9624ecda6",
+      "vendoredSHA256": "f728ae381548f59bc69c95f5c00c60e72b1b5049a9240e3180110106fe886975"
+    },
+    {
+      "path": "src/utf16char.cpp",
+      "upstreamPath": "jni/share/utf16char.cpp",
+      "upstreamSHA256": "bd3da194b3b694c2dd4c44553d4602253014948746dd50810759b8a5557de9dc",
+      "vendoredSHA256": "0571c573b140f0a50f2fe6f81c6d1d96478dcde5cb3c425dbb30d58045adaacf"
+    },
+    {
+      "path": "src/utf16reader.cpp",
+      "upstreamPath": "jni/share/utf16reader.cpp",
+      "upstreamSHA256": "abca33d43a79f551597becb1a5ad17d1834c622345eff331831321fd7b6ba1d2",
+      "vendoredSHA256": "294596355f1d9507b394376ca42d1f368647aec21b8151d428cb0e0061248ec0"
+    },
+    {
+      "path": "upstream-include/atomdictbase.h",
+      "upstreamPath": "jni/include/atomdictbase.h",
+      "upstreamSHA256": "04ec8f2d51b07f5d309bab4d5eed3dcd4f8ce458d3defe4162614e10ff424f0a",
+      "vendoredSHA256": "04ec8f2d51b07f5d309bab4d5eed3dcd4f8ce458d3defe4162614e10ff424f0a"
+    },
+    {
+      "path": "upstream-include/dictbuilder.h",
+      "upstreamPath": "jni/include/dictbuilder.h",
+      "upstreamSHA256": "35941652c4419458805e30bb9d89a0b69cdd7a00b4a4b895c1e47acdd347dcba",
+      "vendoredSHA256": "35941652c4419458805e30bb9d89a0b69cdd7a00b4a4b895c1e47acdd347dcba"
+    },
+    {
+      "path": "upstream-include/dictdef.h",
+      "upstreamPath": "jni/include/dictdef.h",
+      "upstreamSHA256": "5321129227c9c12dc28dd4a10f243a264358d67a4ec71a47499a18fca0be5d33",
+      "vendoredSHA256": "5321129227c9c12dc28dd4a10f243a264358d67a4ec71a47499a18fca0be5d33"
+    },
+    {
+      "path": "upstream-include/dictlist.h",
+      "upstreamPath": "jni/include/dictlist.h",
+      "upstreamSHA256": "501196c8e3793571e903a31d6d21c6ac5d8b6b8e1a95db6a0fa94159f09e950d",
+      "vendoredSHA256": "501196c8e3793571e903a31d6d21c6ac5d8b6b8e1a95db6a0fa94159f09e950d"
+    },
+    {
+      "path": "upstream-include/dicttrie.h",
+      "upstreamPath": "jni/include/dicttrie.h",
+      "upstreamSHA256": "5661f147968b8ecea1843f786bc76dee4d116db9b82b5b5bd6b1491a7ef67669",
+      "vendoredSHA256": "5661f147968b8ecea1843f786bc76dee4d116db9b82b5b5bd6b1491a7ef67669"
+    },
+    {
+      "path": "upstream-include/lpicache.h",
+      "upstreamPath": "jni/include/lpicache.h",
+      "upstreamSHA256": "be5cbf7a69c7ab12b6912b226a3dcbde9f52e288c6639b14b4abe2df0a35756d",
+      "vendoredSHA256": "be5cbf7a69c7ab12b6912b226a3dcbde9f52e288c6639b14b4abe2df0a35756d"
+    },
+    {
+      "path": "upstream-include/matrixsearch.h",
+      "upstreamPath": "jni/include/matrixsearch.h",
+      "upstreamSHA256": "ff8719a86e33c9f20c98ff407b2f80ada5f6363cf7baf24827a1f2549a7834b8",
+      "vendoredSHA256": "ff8719a86e33c9f20c98ff407b2f80ada5f6363cf7baf24827a1f2549a7834b8"
+    },
+    {
+      "path": "upstream-include/mystdlib.h",
+      "upstreamPath": "jni/include/mystdlib.h",
+      "upstreamSHA256": "c5b8f130dd1eb8d49264c97b46f65bb9643bdbbce76faf27dfd4ccb3a8a327de",
+      "vendoredSHA256": "c5b8f130dd1eb8d49264c97b46f65bb9643bdbbce76faf27dfd4ccb3a8a327de"
+    },
+    {
+      "path": "upstream-include/ngram.h",
+      "upstreamPath": "jni/include/ngram.h",
+      "upstreamSHA256": "5901a426b3f5b2ca93b603fa80733801f582057444f3aaa45267b0b12bb27188",
+      "vendoredSHA256": "5901a426b3f5b2ca93b603fa80733801f582057444f3aaa45267b0b12bb27188"
+    },
+    {
+      "path": "upstream-include/pinyinime.h",
+      "upstreamPath": "jni/include/pinyinime.h",
+      "upstreamSHA256": "44b4693855433f41662d8af0e516dc7c9ce6b06d72c6610e370bb2c4c25b7015",
+      "vendoredSHA256": "44b4693855433f41662d8af0e516dc7c9ce6b06d72c6610e370bb2c4c25b7015"
+    },
+    {
+      "path": "upstream-include/searchutility.h",
+      "upstreamPath": "jni/include/searchutility.h",
+      "upstreamSHA256": "4ddbdf54bdf70220504d8d4a783f6e19c4bef8e5e0fc9a8ee1307b7811e9dfa4",
+      "vendoredSHA256": "4ddbdf54bdf70220504d8d4a783f6e19c4bef8e5e0fc9a8ee1307b7811e9dfa4"
+    },
+    {
+      "path": "upstream-include/spellingtable.h",
+      "upstreamPath": "jni/include/spellingtable.h",
+      "upstreamSHA256": "69c1b45651156a68177372098661b658d630a398395dc614fb2162ca8883d3a1",
+      "vendoredSHA256": "69c1b45651156a68177372098661b658d630a398395dc614fb2162ca8883d3a1"
+    },
+    {
+      "path": "upstream-include/spellingtrie.h",
+      "upstreamPath": "jni/include/spellingtrie.h",
+      "upstreamSHA256": "0912d88ed87118b8b2c263851800c9f5dd04aa81f903bd00eb2a081c884dbcc7",
+      "vendoredSHA256": "0912d88ed87118b8b2c263851800c9f5dd04aa81f903bd00eb2a081c884dbcc7"
+    },
+    {
+      "path": "upstream-include/splparser.h",
+      "upstreamPath": "jni/include/splparser.h",
+      "upstreamSHA256": "09a1daaec9366ebe4202d69c54a9b93534791fc976eaba5f313c209c82193f0b",
+      "vendoredSHA256": "09a1daaec9366ebe4202d69c54a9b93534791fc976eaba5f313c209c82193f0b"
+    },
+    {
+      "path": "upstream-include/sync.h",
+      "upstreamPath": "jni/include/sync.h",
+      "upstreamSHA256": "f21bb5b30258febb0ef34146e55a47ffa748ebe570953704d139f0e45c9de153",
+      "vendoredSHA256": "f21bb5b30258febb0ef34146e55a47ffa748ebe570953704d139f0e45c9de153"
+    },
+    {
+      "path": "upstream-include/userdict.h",
+      "upstreamPath": "jni/include/userdict.h",
+      "upstreamSHA256": "3710026e255998961a5eece771635b682401b8fbb0f860cc8c1f0b77295537d5",
+      "vendoredSHA256": "3710026e255998961a5eece771635b682401b8fbb0f860cc8c1f0b77295537d5"
+    },
+    {
+      "path": "upstream-include/utf16char.h",
+      "upstreamPath": "jni/include/utf16char.h",
+      "upstreamSHA256": "90bf7e256ad0c050f59a22acdd79a9eaebe0de32aae9684ed7b68e44cdbd6126",
+      "vendoredSHA256": "90bf7e256ad0c050f59a22acdd79a9eaebe0de32aae9684ed7b68e44cdbd6126"
+    },
+    {
+      "path": "upstream-include/utf16reader.h",
+      "upstreamPath": "jni/include/utf16reader.h",
+      "upstreamSHA256": "4e81908a8ddfbcd79500b1e51b444c35c44cf2567a3fd69b658f147bb8c33d97",
+      "vendoredSHA256": "4e81908a8ddfbcd79500b1e51b444c35c44cf2567a3fd69b658f147bb8c33d97"
+    },
+    {
+      "path": "Resources/dict_pinyin.dat",
+      "upstreamPath": "res/raw/dict_pinyin.dat",
+      "upstreamSHA256": "6bf0bbde4e3134cce38d08524a9f4dc1af40435243c8e36b38eb68d1e14462b2",
+      "vendoredSHA256": "6bf0bbde4e3134cce38d08524a9f4dc1af40435243c8e36b38eb68d1e14462b2",
+      "bytes": 1068442
+    },
+    {
+      "path": "NOTICE",
+      "upstreamPath": "NOTICE",
+      "upstreamSHA256": "b5830d96fb5a7e7e7ebcc295f352846b4b998e78fdc8f9aa68e134d2e4b39986",
+      "vendoredSHA256": "b5830d96fb5a7e7e7ebcc295f352846b4b998e78fdc8f9aa68e134d2e4b39986"
+    }
+  ],
+  "appleBridgeSHA256": {
+    "src/aict_pinyin.cpp": "685e9ad581ea6613ed1c6087ca06c892ddc2e631a34d98d688a543d28070ee5f",
+    "include/aict_pinyin.h": "15890e958a88652e9c5d056fe6092165696a2eb2055ff0be2789d387b3698b8c",
+    "include/module.modulemap": "4a0683314deeb66a003c3d65130fa95b8fb1950b1a73344afea9521ec65bd671"
+  },
+  "appleSafetyReview": {
+    "date": "2026-11-05",
+    "notes": "See PORTING.md: checked trie traversal, off_t seek results, bounds-before-dereference in dormant user dictionary, LP64 printf types, compile-time privacy guards; no dictionary format/type/resource changes.",
+    "postChangeBuildAndTests": "Coordinated by root agent; not run in this review."
+  }
+}

@@ -1,0 +1,23 @@
+# User-specific Xcode state, builds, archives, and logs
+.DS_Store
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xcresult
+*.xcarchive
+*.ipa
+*.log
+
+# Local provider configuration, signing materials, and secret files
+GoogleService-Info.plist
+Config/Private/
+*.mobileprovision
+*.provisionprofile
+*.p12
+*.p8
+*.pem
+*.key
+.env
+.env.*

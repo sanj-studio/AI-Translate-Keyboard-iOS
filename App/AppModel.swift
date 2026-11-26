@@ -1,0 +1,269 @@
+import SwiftUI
+import Observation
+
+@MainActor @Observable final class AppModel {
+    var settings = TranslationSettings()
+    var pending: PendingTranslation?
+    var error: String?
+    var timingRecords: [TranslationTimingRecord] = []
+    var openAIStatus = "未配置 API Key"
+    var openAIKeyConfigured = false
+    var openAIBusy = false
+    let translationCandidates = TranslationCandidateSession()
+    var translationWorking: Bool { translationCandidates.running }
+    private var store: SharedStore?
+    private var lastSyncedSettings = TranslationSettings()
+    init() {
+        do {
+            store = try SharedStore.live()
+            // Cleanup failure must not replace saved sending settings with
+            // defaults or affect the existing official account connection.
+            try? LegacyReceiveCleanup(directory: store!.directory).run()
+            settings = try store!.settings()
+            // Former releases allowed arbitrary sending source languages. The keyboard
+            // can compose Chinese and English only; retain automatic identification
+            // while migrating other former source choices without touching targets.
+            if ![TranslationLanguage.automatic, .chinese, .english].contains(settings.source) {
+                settings = try store!.updateSettings { $0.source = .automatic }
+            }
+            lastSyncedSettings = settings; refresh()
+            openAIKeyConfigured = APIProviderCredentials.hasCredential(provider: .openAI)
+            openAIStatus = openAIKeyConfigured ? "API Key 已保存在本机；尚未执行公开短句测试。" : "未配置 API Key"
+        }
+        catch { self.error = error.localizedDescription }
+    }
+    func refresh() {
+        do {
+            if settings == lastSyncedSettings, let fresh = try store?.settings() {
+                settings = fresh; lastSyncedSettings = fresh
+            }
+            pending = try store?.pending()
+        }
+        catch { pending = nil; self.error = error.localizedDescription }
+        refreshTimingRecords()
+    }
+
+    func refreshTimingRecords() {
+        guard let store, let records = try? TranslationDiagnostics.recent(store: store),
+              records != timingRecords else { return }
+        timingRecords = records
+    }
+    func translatePrepared(startedAt: DispatchTime = .now()) {
+        guard !translationWorking, let request = pending?.request, let store else { return }
+        error = nil
+        translationCandidates.start(request, startedAt: startedAt, offerLocal: true, surface: .app, validate: {
+            try SelectedProviderSafety.validate(request, current: store.settings())
+            guard let pending = try store.pending(), pending.request.id == request.id, pending.result == nil else {
+                throw CancellationError()
+            }
+        }, validateLocalScope: {
+            let fresh = try store.settings()
+            guard !SelectedProviderSafety.sendConfigurationChanged(from: request.settings, to: fresh) else {
+                throw CancellationError()
+            }
+        }, describe: Self.safeError, adopt: { result, _ in
+            try store.complete(id: request.id, text: result.text, now: result.completedAt, provider: result.provider)
+            return true
+        }, finish: { [weak self] outcome in
+            if case .failure(let error) = outcome { self?.error = Self.safeError(error) }
+            self?.refresh()
+        })
+    }
+    func invalidateSendDraft() {
+        if translationWorking { translationCandidates.cancel() }
+    }
+    func validateReceiveConfiguration(_ request: TranslationRequest) throws {
+        guard let store else { throw TranslationFailure.noSharedContainer }
+        let fresh = try store.settings().receiveSettings
+        try SelectedProviderSafety.validate(request, current: fresh)
+        guard fresh.source == request.settings.source, fresh.target == request.settings.target,
+              fresh.tone == request.settings.tone else { throw CancellationError() }
+    }
+    private func persistSettings() throws {
+        guard let store else { throw TranslationFailure.noSharedContainer }
+        let edited = settings, previous = lastSyncedSettings
+        let merged = try store.updateSettings { value in
+            if edited.source != previous.source { value.source = edited.source }
+            if edited.target != previous.target { try value.chooseTarget(edited.target) }
+            if edited.tone != previous.tone { value.tone = edited.tone }
+            if edited.keyboardDirectTranslation != previous.keyboardDirectTranslation { value.keyboardDirectTranslation = edited.keyboardDirectTranslation }
+            if edited.selectedProvider != previous.selectedProvider { value.selectedProvider = edited.selectedProvider }
+            if edited.fastMode != previous.fastMode { value.fastMode = edited.fastMode }
+            if edited.receiveSource != previous.receiveSource { value.receiveSource = edited.receiveSource }
+            if edited.receiveTarget != previous.receiveTarget { value.receiveTarget = edited.receiveTarget }
+            if edited.receiveTone != previous.receiveTone { value.receiveTone = edited.receiveTone }
+            if edited.pasteOnEnteringReceiveMode != previous.pasteOnEnteringReceiveMode {
+                value.pasteOnEnteringReceiveMode = edited.pasteOnEnteringReceiveMode
+            }
+            for key in Set(edited.providerConfigurations.keys).union(previous.providerConfigurations.keys) {
+                if edited.providerConfigurations[key] != previous.providerConfigurations[key] {
+                    value.providerConfigurations[key] = edited.providerConfigurations[key]
+                }
+            }
+            // Remove before adding so replacing a favorite at the 12-item limit
+            // cannot fail just because Set iteration happened to add first.
+            for code in previous.favoriteTargetCodes where !edited.favoriteTargetCodes.contains(code) {
+                if value.favoriteTargetCodes.contains(code) { try value.toggleFavorite(code: code) }
+            }
+            for code in edited.favoriteTargetCodes where !previous.favoriteTargetCodes.contains(code) {
+                if !value.favoriteTargetCodes.contains(code) { try value.toggleFavorite(code: code) }
+            }
+        }
+        settings = merged; lastSyncedSettings = merged
+    }
+    func saveSettings() {
+        do {
+            if SelectedProviderSafety.sendConfigurationChanged(from: lastSyncedSettings, to: settings) { stopTranslation() }
+            try persistSettings()
+        }
+        catch { self.error = error.localizedDescription }
+    }
+    func prepare(text: String, capture: TextSnapshot? = nil) -> Bool {
+        do {
+            guard !translationWorking else { return false }
+            guard let store else { throw TranslationFailure.noSharedContainer }
+            let request = try TranslationRequest(source: text, settings: settings, capture: capture)
+            try store.enqueue(request); pending = PendingTranslation(request: request); error = nil
+            return true
+        } catch { self.error = error.localizedDescription; return false }
+    }
+    func cancel() {
+        if translationWorking {
+            translationCandidates.cancel()
+            return
+        }
+        stopTranslation()
+        do { if let pending { try store?.cancel(id: pending.request.id) }; pending = nil }
+        catch { self.error = error.localizedDescription }
+    }
+    func clearAll() {
+        stopTranslation()
+        do { try store?.clearTransient(); pending = nil }
+        catch { self.error = error.localizedDescription }
+    }
+    private func stopTranslation() {
+        translationCandidates.cancel()
+    }
+    static func safeError(_ error: any Error) -> String {
+        if let value = error as? APIProviderFailure { return value.errorDescription ?? "服务连接未完成；原文保留。" }
+        if let value = error as? SIWCFailure { return value.errorDescription ?? "官方连接未完成；原文保留。" }
+        if let value = error as? SIWCRefreshFailure { return value.errorDescription ?? "授权续期未完成；原文保留。" }
+        if let value = error as? TranslationFailure { return value.errorDescription ?? "翻译未完成；原文保留。" }
+        if error is CancellationError { return "已取消，原文保留。" }
+        if let url = error as? URLError, url.code == .timedOut { return "请求超时，请手动重试；原文保留。" }
+        return "连接或翻译未完成。请检查网络、授权及模型配置；原文保留。"
+    }
+
+    @discardableResult
+    func saveOpenAIKey(_ key: String) -> Bool {
+        guard !openAIBusy else { return false }
+        stopTranslation()
+        var configuration = settings.providerConfigurations[AIProviderID.openAI.rawValue]
+            ?? .init(modelID: APITranslationProvider.defaultOpenAIModelID)
+        if configuration.modelID.isEmpty { configuration.modelID = APITranslationProvider.defaultOpenAIModelID }
+        configuration.allowKeyboard = false
+        do {
+            try APIProviderCredentials.save(key, provider: .openAI, allowKeyboard: false)
+            settings.providerConfigurations[AIProviderID.openAI.rawValue] = configuration
+            do { try persistSettings() }
+            catch {
+                try? APIProviderCredentials.remove(provider: .openAI)
+                throw error
+            }
+            openAIKeyConfigured = true
+            openAIStatus = "API Key 已安全保存；键盘授权保持关闭，尚未执行公开短句测试。"
+            return true
+        } catch {
+            openAIStatus = Self.safeError(error)
+            self.error = Self.safeError(error)
+            return false
+        }
+    }
+
+    @discardableResult
+    func testOpenAIConnection() async -> Bool {
+        guard !openAIBusy else { return false }
+        openAIBusy = true
+        defer { openAIBusy = false }
+        do {
+            let credential = try APIProviderCredentials.read(provider: .openAI)
+            let credentialID = try APIProviderCredentials.identity(provider: .openAI)
+            var testSettings = settings
+            testSettings.selectedProvider = .openAI
+            testSettings.source = .english
+            testSettings.target = .chinese
+            testSettings.tone = .natural
+            let request = try TranslationRequest(source: "Hello, have a nice day.", settings: testSettings)
+            _ = try await APITranslationProvider(provider: .openAI,
+                configuration: testSettings.providerConfiguration,
+                fastMode: true, credential: credential).translate(request)
+            guard try APIProviderCredentials.identity(provider: .openAI) == credentialID else {
+                throw CancellationError()
+            }
+            openAIStatus = "公开短句测试完成；这不代表余额、长期可用性或其他文本质量已验证。"
+            return true
+        } catch {
+            openAIStatus = Self.safeError(error)
+            self.error = Self.safeError(error)
+            return false
+        }
+    }
+
+    func setOpenAIModel(_ modelID: String) {
+        guard APITranslationProvider.openAIModels.contains(where: { $0.id == modelID }) else {
+            error = APIProviderFailure.modelUnavailable.localizedDescription
+            return
+        }
+        stopTranslation()
+        var configuration = settings.providerConfigurations[AIProviderID.openAI.rawValue] ?? .init()
+        configuration.modelID = modelID
+        settings.providerConfigurations[AIProviderID.openAI.rawValue] = configuration
+        saveSettings()
+    }
+
+    @discardableResult
+    func setOpenAIKeyboardAccess(_ allowed: Bool) -> Bool {
+        guard !openAIBusy else { return false }
+        stopTranslation()
+        let previous = settings.providerConfigurations[AIProviderID.openAI.rawValue]
+        do {
+            try APIProviderCredentials.setKeyboardAllowed(provider: .openAI, allowed: allowed)
+            var configuration = previous ?? .init(modelID: APITranslationProvider.defaultOpenAIModelID)
+            if configuration.modelID.isEmpty { configuration.modelID = APITranslationProvider.defaultOpenAIModelID }
+            configuration.allowKeyboard = allowed
+            settings.providerConfigurations[AIProviderID.openAI.rawValue] = configuration
+            do { try persistSettings() }
+            catch {
+                try? APIProviderCredentials.setKeyboardAllowed(provider: .openAI, allowed: previous?.allowKeyboard == true)
+                settings.providerConfigurations[AIProviderID.openAI.rawValue] = previous
+                throw error
+            }
+            openAIStatus = allowed
+                ? "键盘已获准读取独立共享 Keychain 副本；仅在你点击翻译时请求 OpenAI。"
+                : "键盘授权已取消；共享 Keychain 副本已删除，主 App Key 保留。"
+            return true
+        } catch {
+            openAIStatus = Self.safeError(error)
+            self.error = Self.safeError(error)
+            return false
+        }
+    }
+
+    func deleteOpenAIKey() {
+        guard !openAIBusy else { return }
+        stopTranslation()
+        do {
+            try APIProviderCredentials.remove(provider: .openAI)
+            var configuration = settings.providerConfigurations[AIProviderID.openAI.rawValue]
+                ?? .init(modelID: APITranslationProvider.defaultOpenAIModelID)
+            configuration.allowKeyboard = false
+            settings.providerConfigurations[AIProviderID.openAI.rawValue] = configuration
+            try persistSettings()
+            openAIKeyConfigured = false
+            openAIStatus = "本机 API Key 与键盘共享副本已删除；OpenAI 仍保持为当前选择，不会自动切换。"
+        } catch {
+            openAIStatus = Self.safeError(error)
+            self.error = Self.safeError(error)
+        }
+    }
+}

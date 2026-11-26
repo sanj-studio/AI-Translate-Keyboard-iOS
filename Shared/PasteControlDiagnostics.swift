@@ -1,0 +1,134 @@
+#if canImport(UIKit)
+import Foundation
+import UIKit
+
+/// One short-lived, content-free sample of the real system paste control.
+/// These events cannot establish paste authorization or count system dialogs.
+/// No pasteboard, provider, target, source text, error or credential is accepted.
+@MainActor final class PasteControlDiagnostics {
+    enum Phase: String, Codable {
+        case touch, callback, providerStarted, completed, failed, cancelled, layout
+    }
+
+    private struct Size: Codable, Equatable {
+        let width: Double?
+        let height: Double?
+        init(_ value: CGSize) {
+            width = Self.finite(value.width); height = Self.finite(value.height)
+        }
+        static func finite(_ value: CGFloat) -> Double? {
+            value.isFinite ? Double(value) : nil
+        }
+    }
+    private struct Bounds: Codable, Equatable {
+        let x: Double?
+        let y: Double?
+        let size: Size
+        init(_ value: CGRect) {
+            x = Size.finite(value.origin.x); y = Size.finite(value.origin.y)
+            size = Size(value.size)
+        }
+    }
+    private struct ControlSample: Codable, Equatable {
+        let bounds: Bounds
+        let intrinsicContentSize: Size
+        let windowAttached: Bool
+        let alpha: Double?
+        let hidden: Bool
+        let isEnabled: Bool
+        let isUserInteractionEnabled: Bool
+        let contentSizeCategory: String
+
+        init(_ control: UIPasteControl) {
+            bounds = Bounds(control.bounds)
+            intrinsicContentSize = Size(control.intrinsicContentSize)
+            windowAttached = control.window != nil
+            alpha = Size.finite(control.alpha)
+            hidden = control.isHidden
+            isEnabled = control.isEnabled
+            isUserInteractionEnabled = control.isUserInteractionEnabled
+            contentSizeCategory = String(control.traitCollection.preferredContentSizeCategory.rawValue.prefix(128))
+        }
+    }
+    private struct Event: Codable {
+        let phase: Phase
+        let relativeSeconds: TimeInterval
+        let providerCount: Int?
+        let controlProvided: Bool
+        let control: ControlSample?
+    }
+    private struct Snapshot: Encodable {
+        let schemaVersion = 1
+        let controlID: UUID
+        let capturedAt: Date
+        let expiresAt: Date
+        let lifetimeSeconds: Int
+        let history = false
+        let establishesAuthorization = false
+        let countsSystemDialogs = false
+        let events: [Event]
+    }
+    private struct Expiry: Decodable { let expiresAt: Date }
+
+    private static let lifetime: TimeInterval = 120
+    private static let maximumBytes = 8_192
+    private static var latestRecord: UInt64 = 0
+    private let controlID = UUID()
+    private let startedAt = ProcessInfo.processInfo.systemUptime
+    private var events: [Event] = []
+    private var pendingWrite: Task<Void, Never>?
+
+    /// Synchronously samples public UI values only. Encoding and disk I/O are
+    /// deferred until a MainActor task yields; UIKit objects never cross actors.
+    func record(phase: Phase, control: UIPasteControl?, providerCount: Int? = nil) {
+        let relative = max(0, ProcessInfo.processInfo.systemUptime - startedAt)
+        events.removeAll { relative - $0.relativeSeconds >= Self.lifetime }
+        let sample = control.map(ControlSample.init)
+        let count = providerCount.map { min(1_000_000, max(0, $0)) }
+        if phase == .layout, let previous = events.last(where: { $0.phase == .layout }),
+           previous.control == sample, previous.providerCount == count { return }
+        events.append(.init(phase: phase, relativeSeconds: relative,
+                            providerCount: count, controlProvided: control != nil, control: sample))
+        if events.count > 8 { events.removeFirst(events.count - 8) }
+
+        Self.latestRecord &+= 1
+        let version = Self.latestRecord
+        let capturedAt = Date()
+        pendingWrite?.cancel()
+        pendingWrite = Task { @MainActor in
+            await Task.yield()
+            guard !Task.isCancelled, Self.latestRecord == version else { return }
+            self.pendingWrite = nil
+            self.writeLatest(capturedAt: capturedAt)
+        }
+    }
+
+    private func writeLatest(capturedAt: Date) {
+        let snapshot = Snapshot(controlID: controlID, capturedAt: capturedAt,
+                                expiresAt: capturedAt.addingTimeInterval(Self.lifetime),
+                                lifetimeSeconds: Int(Self.lifetime), events: events)
+        do {
+            let data = try JSONEncoder().encode(snapshot)
+            guard data.count <= Self.maximumBytes else { return }
+            let file = try SharedStore.live().directory.appendingPathComponent("paste-control-diagnostics.json")
+            try data.write(to: file, options: [.atomic, .completeFileProtection])
+            try FileManager.default.setAttributes([.posixPermissions: 0o600,
+                .protectionKey: FileProtectionType.complete], ofItemAtPath: file.path)
+            var values = URLResourceValues(); values.isExcludedFromBackup = true
+            var excluded = file; try excluded.setResourceValues(values)
+            // Best-effort physical removal while this process remains alive.
+            // A later writer is protected by checking its own expiry, not by
+            // assuming this instance still owns the one shared diagnostics file.
+            Task { @MainActor in
+                do { try await Task.sleep(for: .seconds(Self.lifetime)) } catch { return }
+                guard let bytes = try? Data(contentsOf: file), bytes.count <= Self.maximumBytes,
+                      let expiry = try? JSONDecoder().decode(Expiry.self, from: bytes),
+                      expiry.expiresAt <= Date() else { return }
+                try? FileManager.default.removeItem(at: file)
+            }
+        } catch {
+            // Diagnostics are optional. Never log raw errors or disturb paste.
+        }
+    }
+}
+#endif

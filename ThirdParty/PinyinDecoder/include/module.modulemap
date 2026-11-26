@@ -1,0 +1,4 @@
+module CPinyinDecoder {
+  header "aict_pinyin.h"
+  export *
+}

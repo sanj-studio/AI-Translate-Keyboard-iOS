@@ -1,0 +1,11 @@
+English next-word statistics derived from the Tatoeba Corpus, by Tatoeba contributors.
+Corpus and attribution guidance: https://en.wiki.tatoeba.org/articles/show/using-the-tatoeba-corpus
+Official downloads: https://tatoeba.org/eng/downloads
+Main English export: CC BY 2.0 France, https://creativecommons.org/licenses/by/2.0/fr/
+CC0 English export: CC0 1.0, https://creativecommons.org/publicdomain/zero/1.0/
+
+The 2026-11-08 snapshots were filtered to sentences up to 18 words, lowercased and
+deduplicated, and aggregated as bigram, trigram and clause-start counts. Clause
+starts are also counted separately for utterances of up to four words. The
+SQLite database contains only ranked context/word/count statistics, no source
+sentences, IDs, account data, or user input.
