@@ -50,7 +50,6 @@ struct OpenAIPerformanceDiagnostic: Codable, Sendable, Equatable {
     var network: Network?
     var networkSource: String?
     var httpProtocol: String?
-    var sseEvents: Int?
     var failure: String?
 
     static func milliseconds(_ value: String?) -> Double? {
@@ -164,7 +163,6 @@ public struct TranslationTimingRecord: Codable, Sendable, Equatable {
     public var geminiUsage: GeminiTokenUsage?
     var geminiUsageMetadata: GeminiUsageMetadata?
     public var geminiSurface: String?
-    var geminiCallMode: GeminiCallMode?
     var geminiCorrectionStatus: TranslationTraceStatus?
     var candidate: TranslationCandidateDiagnostic?
     var openAIHTTP: OpenAIHTTPDiagnostic?
@@ -203,7 +201,6 @@ public final class TranslationTrace: @unchecked Sendable {
     private var appleLocal: AppleTranslationDiagnostic?
     private var geminiUsageMetadata: GeminiUsageMetadata?
     private var geminiSurface: String?
-    private var geminiCallMode: GeminiCallMode?
     private var geminiCorrectionStatus: TranslationTraceStatus?
     private var candidate: TranslationCandidateDiagnostic?
     private var openAIHTTP: OpenAIHTTPDiagnostic?
@@ -277,13 +274,12 @@ public final class TranslationTrace: @unchecked Sendable {
         usage.attempts = (usage.attempts ?? 0) + 1
         geminiUsageMetadata = usage
     }
-    // The SDK decodes missing constituent fields as zero. A reported zero is
-    // indistinguishable from an omitted field, so keep that field unknown.
-    func addGeminiUsage(prompt: Int, output: Int, thinking: Int, total: Int, completeResponse: Bool) {
+    // Keep missing or unusable token counts unknown.
+    func addGeminiUsage(prompt: Int?, output: Int?, thinking: Int?, total: Int?, completeResponse: Bool) {
         lock.lock(); defer { lock.unlock() }
         var usage = geminiUsageMetadata ?? GeminiUsageMetadata()
-        func aggregate(_ previous: Int?, _ current: Int) -> Int? {
-            guard current > 0 else { return nil }
+        func aggregate(_ previous: Int?, _ current: Int?) -> Int? {
+            guard let current, current > 0 else { return nil }
             if usage.responses == 0 { return current }
             guard let previous else { return nil }
             let (sum, overflowed) = previous.addingReportingOverflow(current)
@@ -344,14 +340,6 @@ public final class TranslationTrace: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         openAIPerformance?.network = network
         openAIPerformance?.networkSource = source
-    }
-    func recordOpenAIStream(events: Int, validDelta: Bool, at time: Double) {
-        guard provider == .openAI else { return }
-        lock.lock(); defer { lock.unlock() }
-        openAIPerformance?.sseEvents = events
-        if validDelta {
-            phases[TranslationTracePhase.lastOpenAITextDelta.rawValue] = time
-        }
     }
     func recordOpenAIReturnedModel(_ identifier: String?) {
         guard provider == .openAI, let identifier, identifier.utf8.count <= 100,
@@ -440,13 +428,9 @@ public final class TranslationTrace: @unchecked Sendable {
         openAIResponse = value
         openAIPerformance?.responseStatus = status
     }
-    func recordGeminiSurface(_ surface: FirebaseGeminiTranslationProvider.Surface) {
+    func recordGeminiSurface(_ surface: TranslationSurface) {
         lock.lock(); defer { lock.unlock() }
         geminiSurface = surface.rawValue
-    }
-    func recordGeminiCallMode(_ mode: GeminiCallMode) {
-        lock.lock(); defer { lock.unlock() }
-        geminiCallMode = mode
     }
     @discardableResult public func finish(status: TranslationTraceStatus) -> TranslationTimingRecord {
         lock.lock(); defer { lock.unlock() }
@@ -462,7 +446,7 @@ public final class TranslationTrace: @unchecked Sendable {
                                        httpStatus: httpStatus, serviceRequestID: serviceRequestID,
                                        startedAt: startedAt, finishedMilliseconds: elapsed(),
                                        requestedParameters: requested, reportedParameters: reported, appleLocal: appleLocal,
-                                       geminiUsage: legacyUsage, geminiUsageMetadata: geminiUsageMetadata, geminiSurface: geminiSurface, geminiCallMode: geminiCallMode,
+                                       geminiUsage: legacyUsage, geminiUsageMetadata: geminiUsageMetadata, geminiSurface: geminiSurface,
                                        geminiCorrectionStatus: correction, candidate: candidate, openAIHTTP: openAIHTTP,
                                        openAIResponse: openAIResponse, openAIPerformance: openAIPerformance,
                                        hostReplacement: hostReplacement, openAIRequestAttempts: openAIRequestAttempts)
@@ -626,11 +610,9 @@ enum OpenAIDiagnosticTimeline {
         .init(phase: .httpResponseStarted, title: "HTTP 首字节（系统）"),
         .init(phase: .headersReceived, title: "HTTP 头交给 App"),
         .init(phase: .firstResponseByte, title: "首批正文到达（AsyncBytes 首字节）"),
-        .init(phase: .firstParserChunk, title: "首个数据块交给 SSE 解析器"),
-        .init(phase: .firstSSEEvent, title: "首个完整 SSE 事件"),
-        .init(phase: .firstOpenAITextDelta, title: "首个非空译文 delta"),
-        .init(phase: .lastOpenAITextDelta, title: "最后一个非空译文 delta"),
-        .init(phase: .openAICompletionEvent, title: "response.completed"),
+        .init(phase: .firstParserChunk, title: "首个响应数据块"),
+        .init(phase: .responseCompleted, title: "完整 HTTP 响应到达"),
+        .init(phase: .parsed, title: "完整 JSON 译文解析完成"),
         .init(phase: .translationValidated, title: "完整译文校验完成"),
         .init(phase: .keyboardDelivered, title: "交给键盘"),
         .init(phase: .replacementStarted, title: "开始原位替换"),
@@ -657,13 +639,8 @@ enum OpenAIDiagnosticTimeline {
         .init(title: "系统建连（含 TLS）", start: .connectStarted, end: .connectEnded),
         .init(title: "请求上传", start: .httpRequestStarted, end: .httpRequestSent),
         .init(title: "上传完成 → 等待 HTTP 首字节", start: .httpRequestSent, end: .httpResponseStarted),
-        .init(title: "HTTP 首字节 → 首段译文", start: .httpResponseStarted, end: .firstOpenAITextDelta),
-        .init(title: "响应头后等待首个 SSE", start: .headersReceived, end: .firstSSEEvent),
-        .init(title: "SSE 开始后等待有效译文", start: .firstSSEEvent, end: .firstOpenAITextDelta),
-        .init(title: "译文流式输出", start: .firstOpenAITextDelta, end: .lastOpenAITextDelta),
-        .init(title: "最后译文后等待完成事件", start: .lastOpenAITextDelta, end: .openAICompletionEvent),
-        .init(title: "首段译文 → 完成事件", start: .firstOpenAITextDelta, end: .openAICompletionEvent),
-        .init(title: "完成事件 → 完整译文校验", start: .openAICompletionEvent, end: .translationValidated),
+        .init(title: "HTTP 响应正文接收", start: .headersReceived, end: .responseCompleted),
+        .init(title: "完整响应 → 译文解析与校验", start: .responseCompleted, end: .translationValidated),
         .init(title: "本地输入与凭证准备", start: .userClicked, end: .networkStarted),
         .init(title: "校验结束 → 交给键盘", start: .translationValidated, end: .keyboardDelivered),
         .init(title: "原位替换", start: .replacementStarted, end: .replacementEnded)
@@ -671,8 +648,7 @@ enum OpenAIDiagnosticTimeline {
 
     static func longest(_ record: TranslationTimingRecord) -> (title: String, ms: Double)? {
         intervals.filter {
-            $0.start != .httpResponseStarted && $0.start != .tcpStarted && $0.start != .tlsStarted &&
-            !($0.start == .firstOpenAITextDelta && $0.end == .openAICompletionEvent)
+            $0.start != .tcpStarted && $0.start != .tlsStarted
         }.compactMap { interval in interval.duration(record).map { (interval.title, $0) } }
             .max { $0.1 < $1.1 }
     }
@@ -682,12 +658,13 @@ enum OpenAIDiagnosticTimeline {
         let reached = Set(record.elapsedMilliseconds.keys)
         if reached.contains("replacementEnded") || reached.contains("replacementStarted") { return "原位替换" }
         if reached.contains("translationValidated") { return "结果交付／范围复核" }
-        if reached.contains("openAICompletionEvent") { return "完整译文校验" }
-        if reached.contains("firstOpenAITextDelta") { return "译文流／完成事件" }
-        if reached.contains("firstSSEEvent") { return "等待有效译文" }
+        if reached.contains("responseCompleted") {
+            if let code = record.httpStatus, !(200..<300).contains(code) { return "HTTP 响应" }
+            return "JSON 响应解析／译文校验"
+        }
         if reached.contains("headersReceived") {
             if let code = record.httpStatus, !(200..<300).contains(code) { return "HTTP 响应" }
-            return "等待首个 SSE"
+            return "接收 HTTP 响应正文"
         }
         if reached.contains("httpResponseStarted") { return "HTTP 首字节后等待响应头交付" }
         if reached.contains("httpRequestSent") { return "等待 HTTP 首字节或响应头" }
@@ -726,7 +703,6 @@ enum OpenAIDiagnosticTimeline {
                 "inputTokens": provided(response?.inputTokens),
                 "outputTokens": provided(response?.outputTokens),
                 "reasoningTokens": provided(response?.reasoningTokens),
-                "sseEvents": provided(info?.sseEvents),
                 "openai-processing-ms": provided(info?.processingMilliseconds),
                 "server-timing-ms": provided(info?.serverTiming),
                 "httpStatus": provided(record.httpStatus),

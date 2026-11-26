@@ -14,10 +14,6 @@ Lexical data by amzxyz and the Wanxiang contributors, from [Wanxiang Pinyin v18.
 
 Data derived from the [Tatoeba Corpus](https://tatoeba.org/en/downloads) by Tatoeba contributors. The English corpus export is available under [CC BY 2.0 France](https://creativecommons.org/licenses/by/2.0/fr/), with an additional [CC0 1.0 subset](https://creativecommons.org/publicdomain/zero/1.0/). The November 8, 2026 exports were filtered, lowercased, and deduplicated to make a ranked index of word sequences and counts. The bundle contains aggregate statistics and omits source sentence records, contributor identifiers, and audio. Retain the [bundle notice and source links](ThirdParty/Tatoeba/Resources/Tatoeba-NOTICE.txt). Tatoeba’s [attribution FAQ](https://en.wiki.tatoeba.org/articles/show/faq) describes its requested credit.
 
-## Swift Package Manager dependencies
-
-Xcode resolves [Firebase for Apple platforms](https://github.com/firebase/firebase-ios-sdk) and its dependencies at the versions in the checked-in [package lockfile](AIChatTranslator.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved). Swift Package Manager fetches these components and their licenses from upstream. This source tree does not redistribute the downloaded frameworks. The resolved Firebase, Google and gRPC package checkouts provide Apache 2.0 license texts. LevelDB and nanopb provide their own BSD-style and zlib terms, respectively. Refer to each pinned upstream package’s license and notices for its applicable terms, including for binary redistribution.
-
 ## System resources
 
 The keyboard uses Unicode characters, Apple system fonts, and SF Symbols supplied by iOS. The source archive does not include Apple font files, separate SF Symbols assets, or Apple emoji artwork. Apple Translation and Keychain are system frameworks subject to Apple’s platform terms.

@@ -2,11 +2,11 @@
 
 在 iPhone 的同一个输入框中打字和翻译。可以用中文拼音、英文、数字、符号和 Emoji 编写草稿，翻译后由你决定是否发送。收到外语消息时，可复制所需文字，通过键盘翻译成中文。
 
-[English](README.md) · [中文安装手册](docs/INSTALLATION.zh-CN.md) · [OpenAI 配置](docs/OPENAI_SETUP.md) · [Gemini 配置](docs/GEMINI_SETUP.md) · [故障排查](docs/TROUBLESHOOTING.md)
+[English](README.md) · [中文安装手册](docs/INSTALLATION.zh-CN.md) · [OpenAI 配置](docs/OPENAI_SETUP.md) · [Gemini 配置](docs/GEMINI_SETUP.zh-CN.md) · [故障排查](docs/TROUBLESHOOTING.md)
 
 ![AI 翻译键盘在 iPhone 空白备忘录中的实际画面，显示翻译工具栏及字母键区](docs/images/keyboard-on-device.png)
 
-**当前源码版本** 0.8.4（Build 109）。快速切回 App 时，点一次工具栏粘贴即可在同次操作内重新检查输入框状态。详见[更新记录](CHANGELOG.md)。
+**当前源码版本** 0.8.4（Build 112）。可选 Apple 本地翻译、Gemini AI 或 OpenAI。两个云端引擎使用你自己的 API Key 和固定模型。详见[更新记录](CHANGELOG.md)。
 
 图为 Build 107 真机键盘。Build 108 加入了邮箱候选，输入邮箱用户名及 `@` 后，原候选栏会显示常用域名。
 
@@ -25,7 +25,7 @@
 
 ## 快速安装
 
-1. 下载源码并在 Xcode 打开 `AIChatTranslator.xcodeproj`，等待 Swift Package Manager 解析固定版本的依赖。
+1. 下载源码并在 Xcode 打开 `AIChatTranslator.xcodeproj`。
 2. 设置自己的 Bundle ID 根值及 App Group。主 App `AIChatTranslator` 和扩展 `AITranslateKeyboard` 选择同一 Team，核对两个 Target 的 App Groups 和 Keychain Sharing。
 3. 将 iPhone 与 Mac 配对，按提示启用「开发者模式」。在 Xcode 将 Scheme 设为 `AIChatTranslator`，选中自己的 iPhone，执行 Run。
 4. iPhone 上打开「设置 → 通用 → 键盘 → 键盘 → 添加新键盘」，添加「AI翻译键盘」。用地球键在空白备忘录试打字。需要键盘翻译或共享设置时，再开启「允许完全访问」。
@@ -36,10 +36,10 @@
 | 引擎 | 如何准备 | 流量及费用 |
 | --- | --- | --- |
 | Apple 本地翻译 | iOS 26 或以上，在「本地语言管理」中准备语言包 | 译文由设备生成。语言包下载可能联网。 |
-| OpenAI | 在自己的 OpenAI API 项目创建 Key，在「设置中心」保存、选择可用模型，并单独授权键盘读取 | 主动提交的文本交给 OpenAI Responses API。API 的计费和额度与 ChatGPT 订阅分开。 |
-| Gemini | 在自己的 Firebase 项目注册主 App 和键盘扩展、分别加入配置文件、开启 AI Logic、配置 App Check | 通过 Firebase AI Logic 使用 Gemini Developer API。免费层资格、地区范围、额度和费用取决于你的项目和模型。 |
+| OpenAI | 在自己的 OpenAI API 项目创建 Key，在「设置中心」保存并单独授权键盘。使用 **GPT-6 Luna** | 主动提交的文本交给 OpenAI Responses API。API 的计费和额度与 ChatGPT 订阅分开。 |
+| Gemini AI | 保存自己的 Google AI Studio Key，再单独授权键盘。使用 **Gemini 3.5 Flash-Lite** | 主动提交的文字由 Gemini Developer API 翻译，额度、地区资格及费用按你的 Google 项目计算。 |
 
-源码不含 API 密钥或 Firebase 项目配置。Firebase 未配置时，仍可以使用本地输入及已经配置的 OpenAI。翻译失败不会自动改用另一个云服务。[OpenAI API 价格](https://openai.com/api/pricing/) · [Firebase AI Logic 价格](https://firebase.google.com/docs/ai-logic/pricing)
+源码不附带凭据。云端翻译会等所选 API 返回完整译文后再显示结果。翻译失败不会自动改用另一个云服务。[OpenAI API 价格](https://openai.com/api/pricing/) · [Gemini API 价格](https://ai.google.dev/gemini-api/docs/pricing)
 
 ## 隐私与常见问题
 

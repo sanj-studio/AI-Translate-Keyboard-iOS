@@ -56,19 +56,11 @@ private struct Wire: APIHTTPTransport {
         await counter.hit()
         try Task.checkCancellation()
         try await onHeaders(HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/2",
-                                           headerFields: ["Content-Type": "text/event-stream"])!)
-        let events: [[String: Any]] = [
-            ["type": "response.output_text.delta", "delta": output],
-            ["type": "response.completed", "response": ["status": "completed", "error": NSNull(),
-                "incomplete_details": NSNull(), "output": [["type": "message", "status": "completed",
-                "content": [["type": "output_text", "text": output]]]]]]
-        ]
-        for event in events {
-            var data = Data("data: ".utf8)
-            data.append(try JSONSerialization.data(withJSONObject: event))
-            data.append(Data("\n\n".utf8))
-            try await onChunk(data)
-        }
+                                           headerFields: ["Content-Type": "application/json"])!)
+        let response: [String: Any] = ["status": "completed", "output": [["type": "message", "status": "completed",
+                         "content": [["type": "output_text", "text": output]]]]]
+        try await onChunk(try JSONSerialization.data(withJSONObject: response))
+
     }
 }
 @MainActor private final class Run {
@@ -87,8 +79,7 @@ private struct Wire: APIHTTPTransport {
         trace = TranslationTrace(requestID: request.id, provider: .openAI)
     }
     func start(output: String, beforeReturn: (() -> Void)? = nil) {
-        let provider = APITranslationProvider(provider: .openAI, configuration: request.settings.providerConfiguration,
-            fastMode: true, credential: "offline-placeholder-not-a-key", trace: trace,
+        let provider = APITranslationProvider(provider: .openAI, credential: "offline-placeholder-not-a-key", trace: trace,
             transport: Wire(output: output, counter: count))
         session.start(request, startedAt: .now(), offerLocal: false, surface: .keyboardSend, persist: false, trace: trace,
             validate: { [self] in

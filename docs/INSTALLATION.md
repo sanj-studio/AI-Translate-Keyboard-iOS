@@ -2,7 +2,7 @@
 
 [简体中文](INSTALLATION.zh-CN.md) · [Back to README](../README.md)
 
-The app and keyboard have Chinese UI labels. This guide shows the labels to look for. The first build below needs no OpenAI or Firebase credentials.
+The app and keyboard have Chinese UI labels. This guide shows the labels to look for. The first build below needs no API keys.
 
 ## 1. Install Xcode and open the project
 
@@ -15,7 +15,7 @@ The app and keyboard have Chinese UI labels. This guide shows the labels to look
    open AIChatTranslator.xcodeproj
    ```
 
-3. Let Swift Package Manager resolve the dependencies. If necessary, use **File → Packages → Resolve Package Versions**. The shared scheme to run is **AIChatTranslator**. You don’t need to open the internal `.xcworkspace` nested inside the project bundle.
+3. The shared scheme to run is **AIChatTranslator**. You don’t need to open the internal `.xcworkspace` nested inside the project bundle.
 
 ## 2. Set your bundle IDs and signing team
 

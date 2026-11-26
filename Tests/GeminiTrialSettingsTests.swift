@@ -6,53 +6,51 @@ import Testing
 @testable import AIChatTranslator
 #endif
 
-struct GeminiTrialSettingsTests {
-    @Test func configuredTrialDefaultsToGeminiOnceWithoutOverwritingUserSettings() throws {
+struct FixedCloudSettingsTests {
+    @Test func olderCloudSettingsUseFixedModelsAndPreserveGrants() throws {
         let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: path) }
-        let previous = try SharedStore(directory: path)
-        try previous.updateSettings {
-            $0.target = .english
-            $0.keyboardDirectTranslation = true
-            $0.pasteOnEnteringReceiveMode = true
-        }
-        let configured = try SharedStore(directory: path, prefersFirebaseGemini: true)
-        let first = try configured.settings()
-        #expect(first.selectedProvider == .gemini)
-        #expect(first.target == .english)
-        #expect(first.keyboardDirectTranslation)
-        #expect(first.pasteOnEnteringReceiveMode)
-        try configured.updateSettings { $0.selectedProvider = .chatGPT }
-        let reopened = try SharedStore(directory: path, prefersFirebaseGemini: true)
-        let changed = try reopened.settings()
-        #expect(changed.selectedProvider == .chatGPT)
-        #expect(changed.receiveSettings.selectedProvider == .chatGPT)
-        try configured.updateSettings { $0.selectedProvider = .gemini }
-        let gemini = try reopened.settings()
-        #expect(gemini.selectedProvider == .gemini && gemini.receiveSettings.selectedProvider == .gemini)
+        let store = try SharedStore(directory: path, migratesRetiredProvider: true)
+        let old = #"""
+        {"selectedProvider":"openAI","geminiConnection":"firebase",
+         "providerConfigurations":{"openAI":{"modelID":"gpt-6.1-terra","allowKeyboard":true,"reasoningEfforts":["low"]},
+         "gemini":{"modelID":"another-gemini","allowKeyboard":true}},
+         "tone":"formal","receiveTone":"polite","pasteOnEnteringReceiveMode":true}
+        """#
+        try Data(old.utf8).write(to: path.appendingPathComponent("settings.json"))
+        let settings = try store.settings()
+        #expect(settings.selectedProvider == .openAI)
+        #expect(settings.providerConfiguration.modelID == "gpt-6-luna" && settings.allowsSelectedProviderOnKeyboard)
+        #expect(settings.tone == .formal && settings.receiveTone == .polite && settings.pasteOnEnteringReceiveMode)
+        #expect(settings.providerConfigurations["gemini"]?.allowKeyboard == true)
+        try store.updateSettings { $0.selectedProvider = .gemini }
+        let reopened = try store.settings()
+        #expect(reopened.selectedProvider == .gemini && reopened.receiveSettings.selectedProvider == .gemini)
+        #expect(reopened.providerConfiguration.modelID == "gemini-3.5-flash-lite")
+        #expect(reopened.providerConfigurations["openAI"]?.allowKeyboard == true)
+        try store.updateSettings { $0.selectedProvider = .appleLocal }
+        #expect(try store.settings().selectedProvider == .appleLocal)
     }
 
-    @Test func onlyChatGPTRequiresItsSeparateKeyboardGrant() {
-        var settings = TranslationSettings()
-        #expect(!settings.allowsSelectedProviderOnKeyboard)
-        settings.selectedProvider = .gemini
-        #expect(settings.allowsSelectedProviderOnKeyboard)
-        settings.selectedProvider = .grok
-        #expect(!settings.allowsSelectedProviderOnKeyboard)
+    @Test func retiredSelectionsMigrateWithoutOverwritingOtherSettings() throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let store = try SharedStore(directory: path, migratesRetiredProvider: true)
+        try store.saveSettings(TranslationSettings())
+        let settings = try store.settings()
+        #expect(settings.selectedProvider == .gemini && settings.target == .thai && settings.tone == .natural)
     }
 }
 
 #if os(iOS) && !SWIFT_PACKAGE
 @MainActor struct UnconfiguredCloudStartupTests {
-    @Test func cleanSourceDoesNotAssumeFirebaseOrOpenAICredentials() throws {
+    @Test func cleanSourceDoesNotAssumeCloudCredentials() {
         let app = AppModel()
-        // This is a clean-checkout test. Developer-configured local builds
-        // intentionally do not share its no-credential assumptions.
-        guard Bundle.main.path(forResource: "GoogleService-Info", ofType: "plist") == nil,
-              !APIProviderCredentials.hasCredential(provider: .openAI) else { return }
-        #expect(!FirebaseGeminiTranslationProvider.isConfigured)
-        #expect(!app.openAIKeyConfigured)
-        #expect(!APIProviderCredentials.hasCredential(provider: .openAI, keyboardOnly: true))
+        // Developer-configured local builds can have one or both credentials.
+        for provider in [AIProviderID.gemini, .openAI] {
+            guard !APIProviderCredentials.hasCredential(provider: provider) else { continue }
+            #expect(!APIProviderCredentials.hasCredential(provider: provider, keyboardOnly: true))
+        }
         #expect(!app.translationWorking)
     }
 }

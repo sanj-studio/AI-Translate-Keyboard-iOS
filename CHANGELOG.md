@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.8.4 (Build 112)
+
+- Choose **Apple local translation**, **Gemini AI** or **OpenAI**. The cloud engines use fixed, read-only models: Gemini 3.5 Flash-Lite and GPT-6 Luna. Both display the translation after the full API response is validated.
+- Gemini connects directly to the Gemini Developer API using your own Google AI Studio key. Removed Firebase and its dependencies. Existing cloud credentials and separate keyboard access grants remain compatible.
+- Receive translation removes recognized model headings while preserving original content and paragraph breaks. A new paste clears the previous translation and prevents late results from being shown against the new source.
+- Removed the manual temporary-task clearing control from Settings. The app still clears pending tasks through its normal lifecycle.
+- The public build was compiled and checked with offline request and response fixtures. Live API calls with readers’ credentials are **NOT_TESTED**.
+
+### 中文
+
+- 保留 **Apple 本地翻译**、**Gemini AI** 和 **OpenAI**。云端分别固定为 Gemini 3.5 Flash-Lite 和 GPT-6 Luna，收到完整结果并校验后才显示译文。
+- Gemini 使用自己的 Google AI Studio Key 直连，移除了 Firebase 及其依赖。兼容原有云端凭据和独立键盘授权。
+- 接收翻译清理可识别的模型标题并保留正文段落。新粘贴清除旧译文，迟到的旧请求不能覆盖新内容。
+- 删除设置中心的手动清除临时任务入口，保留内部清理。
+- 公开版已完成构建和离线请求及响应回归。使用读者自有凭据的真实 API 请求标记为 **NOT_TESTED**。
+
 ## 0.8.4 (Build 109)
 
 - After a quick app switch, toolbar paste can recheck an input field that is still becoming available during the same tap.

@@ -6,7 +6,7 @@ A custom iPhone keyboard for typing and translating in the same text field. Type
 
 ![AI Translate Keyboard in a blank Notes document on an iPhone, showing the translation toolbar and alphabetic key grid](docs/images/keyboard-on-device.png)
 
-**Current source version** 0.8.4 (Build 109). Toolbar paste can now recheck the input field during the same tap when you return quickly from another app. See the [changelog](CHANGELOG.md).
+**Current source version** 0.8.4 (Build 112). Choose Apple local translation, Gemini AI, or OpenAI. The two cloud engines use your own API keys and fixed models. See the [changelog](CHANGELOG.md).
 
 The screenshot shows the keyboard running Build 107. The email-domain suggestion ribbon introduced in Build 108 appears after you type an address name followed by `@`.
 
@@ -25,7 +25,7 @@ The screenshot shows the keyboard running Build 107. The email-domain suggestion
 
 ## Quick start
 
-1. Open `AIChatTranslator.xcodeproj` in Xcode and let Swift Package Manager resolve the pinned packages.
+1. Open `AIChatTranslator.xcodeproj` in Xcode.
 2. Set your own bundle and App Group identifiers, then select the same signing team for `AIChatTranslator` and `AITranslateKeyboard`. Verify both targets have the same App Group and the expected shared Keychain group.
 3. Pair and unlock your iPhone, enable Developer Mode if prompted, and run the `AIChatTranslator` scheme on it from Xcode.
 4. On the iPhone, go to **Settings → General → Keyboard → Keyboards → Add New Keyboard** and add **AI翻译键盘**. Use the globe key to switch to it in Notes. Enable **Allow Full Access** for keyboard translation and its shared settings. Basic local typing can be checked without it.
@@ -36,10 +36,10 @@ The screenshot shows the keyboard running Build 107. The email-domain suggestion
 | Engine | Setup | Cost and privacy |
 | --- | --- | --- |
 | Apple local translation | Prepare the required language packs in **本地语言管理** on iOS 26 or later | The translation runs on the device. Language-pack downloads may need internet access. |
-| OpenAI | Enter a key from your own OpenAI API project in **设置中心**, select an available model, and grant the keyboard access separately | Explicit translations use the Responses API. Usage is billed or limited independently of ChatGPT subscriptions. |
-| Gemini | Register the app and extension in your own Firebase project, add the two matching Firebase config files locally, enable AI Logic and configure App Check | Explicit translations use Gemini Developer API through Firebase AI Logic. Quotas, regional availability and charges depend on your own project and model. |
+| OpenAI | In **设置中心**, save a key from your own OpenAI project and grant keyboard access separately. Uses **GPT-6 Luna** | Explicit translations use the Responses API. Usage is billed or limited independently of ChatGPT subscriptions. |
+| Gemini AI | Save your own Google AI Studio key and authorize the keyboard. Uses **Gemini 3.5 Flash-Lite** | Explicit translations use Google Gemini Developer API. Google applies your project’s quota, region eligibility and billing plan. |
 
-A fresh checkout comes without API credentials or Firebase configuration. Missing Firebase configuration affects Gemini only. The keyboard does not switch to another cloud provider on failure. [OpenAI pricing](https://openai.com/api/pricing/) · [Firebase AI Logic pricing](https://firebase.google.com/docs/ai-logic/pricing)
+The project ships without credentials. Each cloud translation waits for the complete response from the selected API before displaying the result. The keyboard does not switch to another cloud provider on failure. [OpenAI pricing](https://openai.com/api/pricing/) · [Gemini Developer API pricing](https://ai.google.dev/gemini-api/docs/pricing)
 
 ## Privacy and common problems
 

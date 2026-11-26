@@ -39,7 +39,7 @@ enum TranslationCandidateEngine: String, Codable, Sendable, CaseIterable {
         let finish: Finish
         let describe: @MainActor (any Error) -> String
         let now: @MainActor () -> Date
-        let geminiMode: GeminiCallMode?
+        let cleanCloudReceiveOutput: Bool
         let persist: Bool
         var diagnostic = TranslationCandidateDiagnostic()
         var primaryFinished = false
@@ -48,7 +48,7 @@ enum TranslationCandidateEngine: String, Codable, Sendable, CaseIterable {
     }
 
     func start(_ request: TranslationRequest, startedAt: DispatchTime, offerLocal: Bool,
-               surface: FirebaseGeminiTranslationProvider.Surface, persist: Bool = true,
+               surface: TranslationSurface, persist: Bool = true,
                trace suppliedTrace: TranslationTrace? = nil,
                offerDelay: Duration? = nil, now: @escaping @MainActor () -> Date = Date.init,
                validate: @escaping Validate, validateLocalScope: @escaping Validate = {},
@@ -70,19 +70,17 @@ enum TranslationCandidateEngine: String, Codable, Sendable, CaseIterable {
         }
         trace.mark(.requestPrepared)
         let localEnabled = offerLocal && request.settings.selectedProvider == .gemini
-        let mode = localEnabled && primary == nil ? (try? SharedStore.live().geminiCallMode()) : nil
         let generate: Generate = primary ?? { request, trace in
-            if request.settings.selectedProvider == .gemini {
-                return try await FirebaseGeminiTranslationProvider().translate(request, trace: trace, surface: surface,
-                                                                              diagnosticMode: mode)
-            }
-            return try await SelectedTranslationEngine.translate(request, trace: trace, surface: surface)
+            try await SelectedTranslationEngine.translate(request, trace: trace, surface: surface)
         }
         let generateLocal: Generate = local ?? { request, trace in
             try await SelectedTranslationEngine.translate(request, trace: trace, surface: surface)
         }
+        let cleanCloudReceiveOutput = (surface == .appReceive || surface == .keyboardReceive)
+            && (request.settings.selectedProvider == .gemini || request.settings.selectedProvider == .openAI)
         operation = .init(request: request, trace: trace, validate: validate, validateLocalScope: validateLocalScope, local: localEnabled ? generateLocal : nil,
-                          confirmBeforeApplying: confirmBeforeApplying, adopt: adopt, finish: finish, describe: describe, now: now, geminiMode: mode, persist: persist)
+                          confirmBeforeApplying: confirmBeforeApplying, adopt: adopt, finish: finish, describe: describe, now: now,
+                          cleanCloudReceiveOutput: cleanCloudReceiveOutput, persist: persist)
         running = true
         let id = request.id
         primaryTask = Task { [weak self] in
@@ -168,9 +166,6 @@ enum TranslationCandidateEngine: String, Codable, Sendable, CaseIterable {
         try current.validate()
         try current.validateLocalScope()
         try current.request.validate(now: current.now())
-        if let mode = current.geminiMode, try SharedStore.live().geminiCallMode() != mode {
-            throw CancellationError()
-        }
     }
 
     func cancel() { end(.failure(CancellationError())) }
@@ -191,7 +186,9 @@ enum TranslationCandidateEngine: String, Codable, Sendable, CaseIterable {
             try request.validate(now: now)
             guard result.requestID == request.id, result.completedAt >= request.createdAt,
                   result.completedAt <= now.addingTimeInterval(30) else { throw TranslationFailure.wrongRequest }
-            return try TranslationResult(requestID: result.requestID, text: result.text,
+            let text = engine == .gemini && current.cleanCloudReceiveOutput
+                ? TranslationOutputValidation.cloudReceiveText(result.text, original: request.source) : result.text
+            return try TranslationResult(requestID: result.requestID, text: text,
                                          completedAt: result.completedAt, provider: result.provider)
         }
         let status: TranslationTraceStatus = switch checked {

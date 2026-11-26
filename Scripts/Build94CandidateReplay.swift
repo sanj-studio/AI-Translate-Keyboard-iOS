@@ -46,7 +46,7 @@ private enum ReplayFailure: Error { case provider, stale }
 private enum Surface: CaseIterable {
     case appSend, appReceive, keyboardSend, keyboardReceive
     var receive: Bool { self == .appReceive || self == .keyboardReceive }
-    var diagnostics: FirebaseGeminiTranslationProvider.Surface {
+    var diagnostics: TranslationSurface {
         switch self {
         case .appSend: .app
         case .appReceive: .appReceive
@@ -307,7 +307,7 @@ private enum Surface: CaseIterable {
                      onChunk: @escaping @Sendable (Data) async throws -> Void) async throws {
             await count.increment()
             let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
-                                           headerFields: ["Content-Type":"text/event-stream"])!
+                                           headerFields: ["Content-Type":"application/json"])!
             try await onHeaders(response)
             var offset = 0
             while offset < body.count {
@@ -317,13 +317,6 @@ private enum Surface: CaseIterable {
                 offset = end
             }
         }
-    }
-
-    private static func event(_ value: [String: Any]) throws -> Data {
-        var result = Data("data: ".utf8)
-        result.append(try JSONSerialization.data(withJSONObject: value))
-        result.append(Data("\n\n".utf8))
-        return result
     }
 
     private static func openAIRequest() throws -> TranslationRequest {
@@ -338,43 +331,40 @@ private enum Surface: CaseIterable {
     private static func openAIProtocolAndSettings() async throws {
         let key = "offline-openai-key-not-real"
         let request = try openAIRequest()
-        let api = APITranslationProvider(provider: .openAI, configuration: request.settings.providerConfiguration,
-                                         fastMode: true, credential: key)
+        let api = APITranslationProvider(provider: .openAI, credential: key)
         let outgoing = try api.makeRequest(request)
         precondition(outgoing.url?.absoluteString == "https://api.openai.com/v1/responses")
         precondition(outgoing.value(forHTTPHeaderField: "Authorization") == "Bearer " + key)
         precondition(outgoing.url?.absoluteString.contains(key) == false)
         let body = try JSONSerialization.jsonObject(with: outgoing.httpBody!) as! [String: Any]
         precondition(body["model"] as? String == "gpt-6-luna")
-        precondition(body["store"] as? Bool == false && body["stream"] as? Bool == true)
+        precondition(body["store"] as? Bool == false && body["stream"] as? Bool == false)
         precondition((body["reasoning"] as? [String: String])?["effort"] == "none")
         precondition((body["tools"] as? [Any])?.isEmpty == true && body["tool_choice"] as? String == "none")
         precondition(body["max_output_tokens"] as? Int == 16384)
 
-        var stream = try event(["type":"response.output_text.delta", "delta":"你好，祝你今天愉快。"])
         let output: [[String: Any]] = [["type":"message", "status":"completed",
             "content":[["type":"output_text", "text":"你好，祝你今天愉快。"]]]]
-        stream.append(try event(["type":"response.completed", "response":["status":"completed", "output":output]]))
+        let response = try JSONSerialization.data(withJSONObject: ["status": "completed", "output": output])
         let count = RequestCount()
         let translated = try await APITranslationProvider(provider: .openAI,
-            configuration: request.settings.providerConfiguration, fastMode: true, credential: key,
-            transport: OfflineWire(status: 200, body: stream, count: count)).translate(request)
+            credential: key,
+            transport: OfflineWire(status: 200, body: response, count: count)).translate(request)
         let requestCount = await count.value
         precondition(translated.text == "你好，祝你今天愉快。" && requestCount == 1)
 
-        var partial = try event(["type":"response.output_text.delta", "delta":"不完整"])
-        partial.append(Data("data: [DONE]\n\n".utf8))
+        let partial = Data(#"{"status":"incomplete","output":[]}"#.utf8)
         do {
             _ = try await APITranslationProvider(provider: .openAI,
-                configuration: request.settings.providerConfiguration, fastMode: true, credential: key,
+                credential: key,
                 transport: OfflineWire(status: 200, body: partial, count: RequestCount(), chunkSize: 2)).translate(request)
-            preconditionFailure("OpenAI partial stream was accepted")
+            preconditionFailure("OpenAI incomplete JSON response was accepted")
         } catch APIProviderFailure.incompleteResponse {}
         for (status, expected) in [(401, APIProviderFailure.invalidCredential),
                                    (403, .permissionDenied), (429, .quotaExceeded)] {
             do {
                 _ = try await APITranslationProvider(provider: .openAI,
-                    configuration: request.settings.providerConfiguration, fastMode: true, credential: key,
+                    credential: key,
                     transport: OfflineWire(status: status, body: Data("{}".utf8), count: RequestCount())).translate(request)
                 preconditionFailure("HTTP failure was accepted")
             } catch let failure as APIProviderFailure { precondition(failure == expected) }
@@ -393,15 +383,15 @@ private enum Surface: CaseIterable {
         precondition(oldSettings.selectedProvider == .gemini)
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("aict97-settings-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        let store = try SharedStore(directory: root, prefersFirebaseGemini: true)
+        let store = try SharedStore(directory: root, migratesRetiredProvider: true)
         var selected = TranslationSettings()
         selected.selectedProvider = .openAI
         selected.providerConfigurations[AIProviderID.openAI.rawValue] = .init(modelID: "gpt-6.1-terra", allowKeyboard: true)
         try store.saveSettings(selected)
         let reloaded = try store.settings()
         precondition(reloaded.selectedProvider == .openAI)
-        precondition(reloaded.providerConfiguration.modelID == "gpt-6.1-terra" && reloaded.providerConfiguration.allowKeyboard)
-        print("OpenAI request headers/body, one-byte SSE, 401/403/429, incomplete stream, settings migration and Keychain groups PASS")
+        precondition(reloaded.providerConfiguration.modelID == "gpt-6-luna" && reloaded.providerConfiguration.allowKeyboard)
+        print("OpenAI request headers/body, one-byte JSON chunks, 401/403/429, incomplete response, settings migration and Keychain groups PASS")
     }
 
     @MainActor static func modelOutput() async throws {
@@ -417,13 +407,15 @@ private enum Surface: CaseIterable {
             settings.selectedProvider = .gemini
             settings.target = target
             let request = try TranslationRequest(source: source, settings: settings)
-            var calls = 0
-            let response = try await GeminiTranslationOutput.translate(request) { _ in
-                calls += 1
-                return .init(text: output, modelVersion: nil, totalTokenCount: nil)
-            }
-            precondition(calls == 1 && response.text.utf8.elementsEqual(output.utf8))
-            let result = try TranslationResult(requestID: request.id, text: response.text)
+            let wire = try JSONSerialization.data(withJSONObject: ["candidates": [
+                ["index": 0, "finishReason": "STOP", "content": ["parts": [["text": output]]]]
+            ]])
+            let count = RequestCount()
+            let api = APITranslationProvider(provider: .gemini, credential: "offline-gemini-key-not-real",
+                transport: OfflineWire(status: 200, body: wire, count: count))
+            let result = try await api.translate(request)
+            let calls = await count.value
+            precondition(calls == 1)
             let preview = try KeyboardDraftTranslation.preparePreview(result, for: request)
             precondition(preview.text.utf8.elementsEqual(output.utf8))
         }
@@ -433,23 +425,7 @@ private enum Surface: CaseIterable {
         precondition(TranslationOutputValidation.literalWarning(
             "https://example.com/a @public_test @public_test", for: request) == .handles)
         precondition(TranslationOutputValidation.literalWarning("https://example.com/a @public_test", for: request) == nil)
-        var calls = 0
-        do {
-            _ = try await GeminiTranslationOutput.translate(request) { _ in
-                calls += 1
-                return .init(text: " \n ", modelVersion: nil, totalTokenCount: nil)
-            }
-            preconditionFailure("Empty response was accepted")
-        } catch TranslationFailure.emptyOutput { precondition(calls == 1) }
-        calls = 0
-        do {
-            _ = try await GeminiTranslationOutput.translate(request) { _ in
-                calls += 1
-                throw URLError(.notConnectedToInternet)
-            }
-            preconditionFailure("Network error was accepted")
-        } catch is URLError { precondition(calls == 1) }
-        print("Public multilingual samples, unchanged/unaltered results, link/handle comparison and single-attempt empty/network handling PASS")
+        print("Public multilingual samples, unchanged results, and link/handle comparison PASS")
     }
 
     static func diagnostics(root: URL) throws {

@@ -32,6 +32,43 @@ public enum TranslationOutputValidation {
         }
     }
 
+    private static let languageHeadings: Set<String> = ["源语言", "原文语言", "检测到的语言", "source language", "detected language"]
+    private static let translationHeadings: Set<String> = ["译文", "中文译文", "翻译结果", "translation", "translation result"]
+    private static let metadataLanguageValues = Set(TranslationLanguage.available.flatMap { language in
+        [language.name, Locale(identifier: "en").localizedString(forLanguageCode: language.code) ?? language.name]
+    }.map { $0.lowercased() }).union(["简体中文", "繁體中文", "普通话", "chinese", "simplified chinese", "traditional chinese"])
+
+    /// Remove only recognized leading metadata on receive. If the source looks
+    /// like labelled content or discusses the labels, preserve its rendering.
+    static func cloudReceiveText(_ output: String, original: String) -> String {
+        let source = original.precomposedStringWithCompatibilityMapping.lowercased()
+        let sourceLabels = ["源语言", "原文语言", "检测到的语言", "译文", "翻译结果", "source language", "detected language", "translation",
+                            "ภาษาต้นทาง", "ภาษาต้นฉบับ", "คำแปล", "ผลการแปล", "原文の言語", "元の言語", "翻訳", "訳文"]
+        guard !source.contains(":"), !sourceLabels.contains(where: source.contains) else { return output }
+
+        var remaining = output.drop(while: \.isWhitespace)
+        var removed = false
+        // Only the entire first line may be a language annotation. A prefix
+        // such as “源语言：泰语是……” remains ordinary translated prose.
+        let firstLine = remaining.prefix(while: { !$0.isNewline })
+        if let heading = splitReceiveHeading(firstLine), languageHeadings.contains(heading.label),
+           metadataLanguageValues.contains(heading.value.trimmingCharacters(in: .whitespaces).lowercased()) {
+            remaining = remaining[firstLine.endIndex...].drop(while: \.isWhitespace)
+            removed = true
+        }
+        let nextLine = remaining.prefix(while: { !$0.isNewline })
+        if let heading = splitReceiveHeading(nextLine), translationHeadings.contains(heading.label) {
+            remaining = remaining[heading.value.startIndex...].drop(while: \.isWhitespace)
+            removed = true
+        }
+        return removed ? String(remaining) : output
+    }
+
+    private static func splitReceiveHeading(_ line: Substring) -> (label: String, value: Substring)? {
+        guard let colon = line.firstIndex(where: { $0 == ":" || $0 == "：" }) else { return nil }
+        return (line[..<colon].trimmingCharacters(in: .whitespaces).lowercased(), line[line.index(after: colon)...])
+    }
+
     private static func compareLiterals(_ output: String, with source: String) throws -> LiteralWarning? {
         let original = try protectedTokens(in: source)
         let translated = try protectedTokens(in: output)

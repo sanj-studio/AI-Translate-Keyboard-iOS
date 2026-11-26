@@ -11,7 +11,7 @@ import Testing
         guard ProcessInfo.processInfo.environment["AICT_V08_LIVE"] == "public-current-provider" else { return }
         let store = try SharedStore.live(), settings = try store.settings()
         let provider = settings.selectedProvider, client = NativeChatGPTClient()
-        let service = AppTranslationService(chatGPT: client)
+        let service = AppTranslationService()
         var records: [[String: Any]] = []
         var blocked: String?
         if provider == .chatGPT {

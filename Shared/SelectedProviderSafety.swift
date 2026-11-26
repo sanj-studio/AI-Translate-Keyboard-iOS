@@ -12,8 +12,7 @@ public enum SelectedProviderSafety {
         try request.validate()
         guard request.settings.selectedProvider == current.selectedProvider,
               request.settings.fastMode == current.fastMode,
-              request.settings.providerConfiguration.modelID == current.providerConfiguration.modelID,
-              request.settings.providerConfiguration.reasoningEfforts == current.providerConfiguration.reasoningEfforts else {
+              request.settings.providerConfiguration.modelID == current.providerConfiguration.modelID else {
             throw CancellationError()
         }
     }

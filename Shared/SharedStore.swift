@@ -24,10 +24,10 @@ public struct SharedStore: Sendable {
     static let keychainPrefix = bundleSetting("AICTKeychainPrefix") ?? ""
     static let sharedKeychainGroup = keychainPrefix + groupID
     public let directory: URL
-    private let prefersFirebaseGemini: Bool
-    public init(directory: URL, prefersFirebaseGemini: Bool = false) throws {
+    private let migratesRetiredProvider: Bool
+    public init(directory: URL, migratesRetiredProvider: Bool = false) throws {
         self.directory = directory
-        self.prefersFirebaseGemini = prefersFirebaseGemini
+        self.migratesRetiredProvider = migratesRetiredProvider
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
     public static func live() throws -> Self {
@@ -36,7 +36,7 @@ public struct SharedStore: Sendable {
             throw TranslationFailure.noSharedContainer
         }
         return try Self(directory: url.appendingPathComponent("TransientTranslations", isDirectory: true),
-                        prefersFirebaseGemini: FirebaseGeminiTranslationProvider.isConfigured)
+                        migratesRetiredProvider: true)
         #else
         throw TranslationFailure.noSharedContainer
         #endif
@@ -76,14 +76,6 @@ public struct SharedStore: Sendable {
                 .sorted { $0.clickedAt < $1.clickedAt }.suffix(24)
             try write(Array(current), name)
         }
-    }
-
-    func geminiCallMode() throws -> GeminiCallMode {
-        try locked { try read(GeminiCallMode.self, "gemini-call-mode.json") ?? .ordinary }
-    }
-
-    func setGeminiCallMode(_ mode: GeminiCallMode) throws {
-        try locked { try write(mode, "gemini-call-mode.json") }
     }
 
     public func enqueue(_ request: TranslationRequest) throws {
@@ -137,11 +129,8 @@ public struct SharedStore: Sendable {
     }
     private func currentSettings() throws -> TranslationSettings {
         var settings = try read(TranslationSettings.self, "settings.json") ?? TranslationSettings()
-        if prefersFirebaseGemini && (!settings.firebaseGeminiTrialInitialized || settings.needsProviderMigration ||
-                                     ![.appleLocal, .gemini, .openAI].contains(settings.selectedProvider)) {
-            if ![.appleLocal, .gemini, .openAI].contains(settings.selectedProvider) { settings.selectedProvider = .gemini }
-            settings.firebaseGeminiTrialInitialized = true
-            settings.needsProviderMigration = false
+        if migratesRetiredProvider, ![.appleLocal, .gemini, .openAI].contains(settings.selectedProvider) {
+            settings.selectedProvider = .gemini
             try write(settings, "settings.json")
         }
         return settings

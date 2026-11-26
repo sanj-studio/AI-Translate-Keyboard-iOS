@@ -8,8 +8,6 @@
 	<string>$(AICT_APP_GROUP_ID)</string>
 	<key>AICTKeychainPrefix</key>
 	<string>$(AICT_KEYCHAIN_PREFIX)</string>
-	<key>AICTFirebaseUseDebugProvider</key>
-	<string>$(AICT_FIREBASE_USE_DEBUG_PROVIDER)</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>zh_CN</string>
 	<key>CFBundleDisplayName</key>

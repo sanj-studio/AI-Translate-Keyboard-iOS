@@ -149,10 +149,17 @@ struct AppleLocalTranslationProvider {
     }
 }
 
+/// Identifies the caller for diagnostics, Keychain access and receive review.
+enum TranslationSurface: String {
+    case app, appReceive, keyboardSend, keyboardReceive
+
+    var isKeyboard: Bool { self == .keyboardSend || self == .keyboardReceive }
+}
+
 @MainActor enum SelectedTranslationEngine {
-    static func translate(_ request: TranslationRequest, trace: TranslationTrace,
-                          surface: FirebaseGeminiTranslationProvider.Surface, diagnosticMode: GeminiCallMode? = nil) async throws -> TranslationResult {
-        switch request.settings.selectedProvider {
+    static func translate(_ request: TranslationRequest, trace: TranslationTrace, surface: TranslationSurface) async throws -> TranslationResult {
+        let provider = request.settings.selectedProvider
+        switch provider {
         case .appleLocal:
             let localSurface: AppleTranslationDiagnostic.Surface = switch surface {
             case .app: .appSend
@@ -161,17 +168,14 @@ struct AppleLocalTranslationProvider {
             case .keyboardReceive: .keyboardReceive
             }
             return try await AppleLocalTranslationProvider().translate(request, trace: trace, surface: localSurface)
-        case .gemini:
-            return try await FirebaseGeminiTranslationProvider().translate(request, trace: trace, surface: surface, diagnosticMode: diagnosticMode)
-        case .openAI:
-            let keyboardOnly = surface == .keyboardSend || surface == .keyboardReceive
-            let credentialID = try APIProviderCredentials.identity(provider: .openAI, keyboardOnly: keyboardOnly)
-            let credential = try APIProviderCredentials.read(provider: .openAI, keyboardOnly: keyboardOnly)
+        case .gemini, .openAI:
+            if provider == .gemini { trace.recordGeminiSurface(surface) }
+            let key = try APIProviderCredentials.readWithIdentity(provider: provider, keyboardOnly: surface.isKeyboard)
+            trace.mark(.authorizationReady)
             trace.markOpenAI(.credentialRead)
-            let result = try await APITranslationProvider(provider: .openAI,
-                configuration: request.settings.providerConfiguration,
-                fastMode: request.settings.fastMode, credential: credential, trace: trace).translate(request)
-            guard try APIProviderCredentials.identity(provider: .openAI, keyboardOnly: keyboardOnly) == credentialID else {
+            let result = try await APITranslationProvider(provider: provider, credential: key.secret, trace: trace).translate(request)
+            try Task.checkCancellation()
+            guard (try? APIProviderCredentials.identity(provider: provider, keyboardOnly: surface.isKeyboard)) == key.id else {
                 throw CancellationError()
             }
             return result

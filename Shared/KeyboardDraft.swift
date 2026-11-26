@@ -169,7 +169,6 @@ public struct KeyboardDraftTranslation: Codable, Equatable, Sendable {
               saved.request.settings.tone == fresh.tone,
               saved.request.settings.selectedProvider == fresh.selectedProvider,
               saved.request.settings.providerConfiguration.modelID == fresh.providerConfiguration.modelID,
-              saved.request.settings.providerConfiguration.reasoningEfforts == fresh.providerConfiguration.reasoningEfforts,
               saved.request.settings.fastMode == fresh.fastMode else { throw TranslationFailure.wrongRequest }
         let preview = try Self.preparePreview(saved.result, for: saved.request)
         request = saved.request; draftRevision = saved.draftRevision; self.point = point
@@ -254,7 +253,6 @@ public struct KeyboardDraftTranslation: Codable, Equatable, Sendable {
               request.settings.tone == settings.tone,
               request.settings.selectedProvider == settings.selectedProvider,
               request.settings.providerConfiguration.modelID == settings.providerConfiguration.modelID,
-              request.settings.providerConfiguration.reasoningEfforts == settings.providerConfiguration.reasoningEfforts,
               request.settings.fastMode == settings.fastMode else { return .blocked("语言、语气或翻译服务已改变，请重新翻译；草稿未改变。") }
         guard draft.revision == draftRevision, draft.composition.isEmpty, draft.committedText == request.source else {
             return .blocked("草稿或拼音已改变，请重新翻译。")

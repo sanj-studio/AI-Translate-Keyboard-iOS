@@ -9,6 +9,9 @@ import Observation
     var openAIStatus = "未配置 API Key"
     var openAIKeyConfigured = false
     var openAIBusy = false
+    var geminiKeyConfigured = false
+    var geminiKeyboardAllowed = false
+    var geminiKeyError: String?
     let translationCandidates = TranslationCandidateSession()
     var translationWorking: Bool { translationCandidates.running }
     private var store: SharedStore?
@@ -29,6 +32,7 @@ import Observation
             lastSyncedSettings = settings; refresh()
             openAIKeyConfigured = APIProviderCredentials.hasCredential(provider: .openAI)
             openAIStatus = openAIKeyConfigured ? "API Key 已保存在本机；尚未执行公开短句测试。" : "未配置 API Key"
+            refreshGeminiKeyStatus()
         }
         catch { self.error = error.localizedDescription }
     }
@@ -154,13 +158,40 @@ import Observation
         return "连接或翻译未完成。请检查网络、授权及模型配置；原文保留。"
     }
 
+    private func refreshGeminiKeyStatus() {
+        geminiKeyConfigured = APIProviderCredentials.hasCredential(provider: .gemini)
+        geminiKeyboardAllowed = APIProviderCredentials.hasCredential(provider: .gemini, keyboardOnly: true)
+    }
+
+    func saveGeminiKey(_ key: String) {
+        updateGeminiCredentials {
+            try APIProviderCredentials.save(key.trimmingCharacters(in: .whitespacesAndNewlines), provider: .gemini,
+                                            allowKeyboard: geminiKeyboardAllowed)
+        }
+    }
+
+    func setGeminiKeyboardAccess(_ allowed: Bool) {
+        updateGeminiCredentials { try APIProviderCredentials.setKeyboardAllowed(provider: .gemini, allowed: allowed) }
+    }
+
+    func deleteGeminiKey() {
+        updateGeminiCredentials { try APIProviderCredentials.remove(provider: .gemini) }
+    }
+
+    private func updateGeminiCredentials(_ change: () throws -> Void) {
+        stopTranslation()
+        geminiKeyError = nil
+        do { try change() }
+        catch { geminiKeyError = Self.safeError(error) }
+        refreshGeminiKeyStatus()
+    }
+
     @discardableResult
     func saveOpenAIKey(_ key: String) -> Bool {
         guard !openAIBusy else { return false }
         stopTranslation()
         var configuration = settings.providerConfigurations[AIProviderID.openAI.rawValue]
             ?? .init(modelID: APITranslationProvider.defaultOpenAIModelID)
-        if configuration.modelID.isEmpty { configuration.modelID = APITranslationProvider.defaultOpenAIModelID }
         configuration.allowKeyboard = false
         do {
             try APIProviderCredentials.save(key, provider: .openAI, allowKeyboard: false)
@@ -194,9 +225,7 @@ import Observation
             testSettings.target = .chinese
             testSettings.tone = .natural
             let request = try TranslationRequest(source: "Hello, have a nice day.", settings: testSettings)
-            _ = try await APITranslationProvider(provider: .openAI,
-                configuration: testSettings.providerConfiguration,
-                fastMode: true, credential: credential).translate(request)
+            _ = try await APITranslationProvider(provider: .openAI, credential: credential).translate(request)
             guard try APIProviderCredentials.identity(provider: .openAI) == credentialID else {
                 throw CancellationError()
             }
@@ -209,18 +238,6 @@ import Observation
         }
     }
 
-    func setOpenAIModel(_ modelID: String) {
-        guard APITranslationProvider.openAIModels.contains(where: { $0.id == modelID }) else {
-            error = APIProviderFailure.modelUnavailable.localizedDescription
-            return
-        }
-        stopTranslation()
-        var configuration = settings.providerConfigurations[AIProviderID.openAI.rawValue] ?? .init()
-        configuration.modelID = modelID
-        settings.providerConfigurations[AIProviderID.openAI.rawValue] = configuration
-        saveSettings()
-    }
-
     @discardableResult
     func setOpenAIKeyboardAccess(_ allowed: Bool) -> Bool {
         guard !openAIBusy else { return false }
@@ -229,7 +246,6 @@ import Observation
         do {
             try APIProviderCredentials.setKeyboardAllowed(provider: .openAI, allowed: allowed)
             var configuration = previous ?? .init(modelID: APITranslationProvider.defaultOpenAIModelID)
-            if configuration.modelID.isEmpty { configuration.modelID = APITranslationProvider.defaultOpenAIModelID }
             configuration.allowKeyboard = allowed
             settings.providerConfigurations[AIProviderID.openAI.rawValue] = configuration
             do { try persistSettings() }

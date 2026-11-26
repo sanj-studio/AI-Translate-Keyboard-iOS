@@ -2,7 +2,7 @@
 
 [English](INSTALLATION.md) · [返回中文首页](../README.zh-CN.md)
 
-先完成本地编译与基本输入，再配置所需的翻译服务。首次编译无需填写 OpenAI Key 或 Firebase 配置。
+先完成本地编译与基本输入，再配置所需的翻译服务。首次编译无需填写 API Key 。
 
 ## 1. 安装 Xcode 和克隆仓库
 
@@ -15,7 +15,7 @@
    open AIChatTranslator.xcodeproj
    ```
 
-3. 等待 Swift Package Manager 解析依赖。必要时使用 **File → Packages → Resolve Package Versions**。运行时选择共享 Scheme **AIChatTranslator**。只需打开外层 `.xcodeproj`。
+3. 运行时选择共享 Scheme **AIChatTranslator**。只需打开外层 `.xcodeproj`。
 
 ## 2. 配置自己的 Bundle ID 和 Team
 
@@ -38,7 +38,7 @@
 
 ### 免费账户能做到什么
 
-Apple 官方 iOS 能力表目前在免费 Apple Developer 一栏列出 **App Groups** 和 **Keychain Sharing**。**App Attest** 仅列于付费计划，而且 iOS 键盘扩展不能用它生成密钥。Gemini 默认设备认证路径需要你所在 Apple Team 自己的 DeviceCheck 服务端密钥。免费账户可查看 [Gemini Debug Provider 指南](GEMINI_SETUP.md) 中的本地开发路径，Gemini 的云端认证与 iOS App 的签名安装是两项独立的检查。[Apple 官方能力表](https://developer.apple.com/help/account/reference/supported-capabilities-ios/)
+Apple 官方 iOS 能力表在免费 Apple Developer 一栏列出 **App Groups** 和 **Keychain Sharing**。核对两个目标生成的描述文件，确认共享权限。云端引擎的 API Key 单独配置。[Apple 官方能力表](https://developer.apple.com/help/account/reference/supported-capabilities-ios/)
 
 **免费 Personal Team 描述文件从签发起七天到期**。到期后保持同一 Team 和 Bundle ID，从 Xcode 重新编译、签名并运行。Apple 还对注册设备和 App ID 施加配额。本次以公开源码编译，并用现有七天 Personal Team 描述文件完成主 App 和键盘签名。两份实际签名均符合 App Groups 和 Keychain Sharing 权限。使用另一免费账户生成新描述文件、安装到 iPhone 以及执行真实云端请求均为 **NOT_TESTED**。[Apple Personal Team 规则](https://developer.apple.com/help/account/basics/about-your-developer-account/)
 
@@ -52,7 +52,7 @@ Apple 官方 iOS 能力表目前在免费 Apple Developer 一栏列出 **App Gro
 
 ## 5. 首次发送和接收翻译
 
-1. 在主 App「设置中心 → AI 翻译 → 翻译引擎」选择和配置所需服务。iOS 26 或以上可以选「Apple 本地翻译」，在「本地语言管理」下载语言包。也可用自己的账号配置 [OpenAI](OPENAI_SETUP.md) 或 [Gemini](GEMINI_SETUP.md)。
+1. 在主 App「设置中心 → AI 翻译 → 翻译引擎」选择和配置所需服务。iOS 26 或以上可以选「Apple 本地翻译」，在「本地语言管理」下载语言包。也可用自己的账号配置 [OpenAI](OPENAI_SETUP.md) 或 [Gemini](GEMINI_SETUP.zh-CN.md)。
 2. 在「设置中心 → 键盘 → 译文语言」选英语等目标语言。先用主 App 的「发送翻译」页输入「你好」并点击「翻译」，确认结果和引擎名称。
 3. 在空白备忘录或安全测试草稿中切换到 AI 键盘，输入「你好」，选定拼音候选，点击「发送翻译」。若出现结果确认，先核对后再采用。原位替换要求输入框、原文及光标保持可确认。发送翻译和接收翻译按钮都不会自动提交聊天消息。
 4. 复制公开样本 `Good morning`。打开可编辑输入框，切换到 AI 键盘并点击「接收翻译」。按 iOS 提示允许粘贴，或使用右侧「粘贴」及「翻译」。确认收到中文译文，聊天输入框中的原内容保持不变。

@@ -11,10 +11,6 @@ private func check(_ condition: @autoclosure () -> Bool, _ message: String) thro
     guard condition() else { throw ReplayError.assertion(message) }
 }
 
-private func sse(_ value: [String: Any]) throws -> Data {
-    Data("data: ".utf8) + (try JSONSerialization.data(withJSONObject: value)) + Data("\r\n\r\n".utf8)
-}
-
 private struct DiagnosticWire: APIHTTPTransport {
     var mode: Mode
     enum Mode { case success, truncated, timeout, limited }
@@ -41,7 +37,7 @@ private struct DiagnosticWire: APIHTTPTransport {
         }
         try await onHeaders(HTTPURLResponse(url: request.url!, statusCode: mode == .limited ? 429 : 200,
             httpVersion: "HTTP/2", headerFields: [
-                "Content-Type": "text/event-stream",
+                "Content-Type": "application/json",
                 "x-request-id": "req_offline_replay",
                 "openai-processing-ms": "25.5",
                 "server-timing": "edge;dur=3;desc=\"private-header,queue;dur=999\", private-metric;dur=2"
@@ -49,25 +45,16 @@ private struct DiagnosticWire: APIHTTPTransport {
         if mode == .limited { return }
         try await Task.sleep(for: .milliseconds(16))
         trace.mark(.firstResponseByte)
-        let first = try sse(["type": "response.created", "response": ["model": "gpt-6-luna-fixture", "status": "in_progress"]])
-        try await onChunk(first.prefix(8))
-        try await Task.sleep(for: .milliseconds(12))
-        try await onChunk(first.dropFirst(8))
-        try await onChunk(try sse(["type": "response.output_text.delta", "delta": " "]))
-        try await Task.sleep(for: .milliseconds(25))
-        try await onChunk(try sse(["type": "response.output_text.delta", "delta": "PRIVATE_FIXTURE_OUTPUT_"]))
-        try await Task.sleep(for: .milliseconds(14))
-        try await onChunk(try sse(["type": "response.output_text.delta", "delta": "สวัสดี"]))
-        if mode == .truncated { return }
-        try await Task.sleep(for: .milliseconds(18))
-        try await onChunk(try sse([
-            "type": "response.completed", "response": [
-                "status": "completed", "model": "gpt-6-luna-fixture", "service_tier": "default",
-                "usage": ["input_tokens": 97, "output_tokens": 5],
-                "output": [["type": "message", "status": "completed",
-                    "content": [["type": "output_text", "text": " " + fixtureOutput]]]]
-            ]
-        ]))
+        let response: [String: Any] = [
+            "status": mode == .truncated ? "incomplete" : "completed", "model": "gpt-6-luna-fixture", "service_tier": "default",
+            "usage": ["input_tokens": 97, "output_tokens": 5],
+            "output": [["type": "message", "status": "completed", "content": [["type": "output_text", "text": " " + fixtureOutput]]]]
+        ]
+        let body = try JSONSerialization.data(withJSONObject: response)
+        try await onChunk(body.prefix(8))
+        try await Task.sleep(for: .milliseconds(40))
+        try await onChunk(body.dropFirst(8))
+
     }
 }
 
@@ -83,8 +70,7 @@ private struct DiagnosticWire: APIHTTPTransport {
             trace.setOpenAISurface(.keyboardInline)
             trace.markOpenAI(.inputSafetyChecked)
             trace.markOpenAI(.credentialRead)
-            let provider = APITranslationProvider(provider: .openAI, configuration: settings.providerConfiguration,
-                fastMode: true, credential: fixtureKey, trace: trace, transport: DiagnosticWire(mode: mode))
+            let provider = APITranslationProvider(provider: .openAI, credential: fixtureKey, trace: trace, transport: DiagnosticWire(mode: mode))
             do {
                 let result = try await provider.translate(input)
                 try check(mode == .success && result.text == " " + fixtureOutput, "full text mismatch")
@@ -110,21 +96,18 @@ private struct DiagnosticWire: APIHTTPTransport {
         let points = completed.elapsedMilliseconds
         let ordered = ["networkStarted", "dnsStarted", "dnsEnded", "tcpStarted", "tcpEnded", "tlsEnded",
                        "httpRequestStarted", "httpRequestSent", "httpResponseStarted", "headersReceived",
-                       "firstResponseByte", "firstParserChunk", "firstSSEEvent", "firstOpenAITextDelta",
-                       "lastOpenAITextDelta", "openAICompletionEvent", "translationValidated",
+                       "firstResponseByte", "firstParserChunk", "responseCompleted", "firstText", "translationValidated",
                        "keyboardDelivered", "replacementStarted", "replacementEnded", "translationAvailable"]
         try check(ordered.allSatisfy { points[$0] != nil }, "missing checkpoint")
         for (left, right) in zip(ordered, ordered.dropFirst()) {
             try check(points[left]! <= points[right]!, "checkpoint out of sequence: \(left), \(right)")
         }
         for (start, end, minimum) in [
-            ("headersReceived", "firstResponseByte", 13.0), ("firstResponseByte", "firstSSEEvent", 9.0),
-            ("firstSSEEvent", "firstOpenAITextDelta", 20.0), ("firstOpenAITextDelta", "lastOpenAITextDelta", 11.0),
-            ("lastOpenAITextDelta", "openAICompletionEvent", 15.0)
+            ("headersReceived", "firstResponseByte", 13.0), ("firstParserChunk", "responseCompleted", 35.0)
         ] {
             try check(points[end]! - points[start]! >= minimum, "delays merged between \(start) and \(end)")
         }
-        try check(completed.openAIRequestAttempts == 1 && completed.openAIPerformance?.sseEvents == 5, "counts")
+        try check(completed.openAIRequestAttempts == 1, "counts")
         try check(completed.openAIPerformance?.serverTiming == ["edge": 3], "header sanitization")
         try check(completed.openAIPerformance?.returnedModel == "gpt-6-luna-fixture", "returned model")
         let json = try OpenAIDiagnosticTimeline.export([completed])
@@ -134,13 +117,13 @@ private struct DiagnosticWire: APIHTTPTransport {
         }
         try check(exported.contains("\"reasoningTokens\" : \"NOT_PROVIDED\""), "absent token")
         try check(exported.contains("req_offline_replay"), "request ID")
-        print("PASS: controlled DNS/connection/upload, separate header, data, SSE, delta and completion clocks; redacted metadata")
+        print("PASS: controlled DNS/connection/upload, separate header, data, full JSON and final validation clocks; redacted metadata")
 
         let truncated = try await run(.truncated)
         try check(truncated.openAIRequestAttempts == 1 && truncated.openAIPerformance?.failure == "incompleteResponse", "truncation")
-        try check(truncated.elapsedMilliseconds["openAICompletionEvent"] == nil, "invented completion")
+        try check(truncated.elapsedMilliseconds["firstText"] == nil, "invented completion")
         try check(truncated.openAIPerformance?.returnedModel == "gpt-6-luna-fixture" &&
-                  truncated.openAIPerformance?.responseStatus == "in_progress", "missing metadata from partial stream")
+                  truncated.openAIPerformance?.responseStatus == "incomplete", "missing metadata from incomplete JSON")
         let timeout = try await run(.timeout)
         try check(timeout.openAIPerformance?.failure == "timeout", "timeout code")
         try check(OpenAIDiagnosticTimeline.failureStage(timeout) == "等待 HTTP 首字节或响应头", "timeout stage")
@@ -152,10 +135,9 @@ private struct DiagnosticWire: APIHTTPTransport {
         let anchor = artificial.finish(status: .succeeded).startedAt!
         artificial.mark(.networkStarted, at: 25)
         artificial.mark(.headersReceived, at: 5520)
-        artificial.mark(.firstSSEEvent, at: 5540)
-        artificial.mark(.firstOpenAITextDelta, at: 5585)
-        artificial.mark(.lastOpenAITextDelta, at: 5591)
-        artificial.mark(.openAICompletionEvent, at: 5600)
+        artificial.mark(.firstResponseByte, at: 5540)
+        artificial.mark(.responseCompleted, at: 5600)
+        artificial.mark(.translationValidated, at: 5605)
         let before = artificial.finish(status: .failed)
         artificial.recordOpenAIHTTP(.init(connectionReused: true, transactionCount: 1, dnsMilliseconds: nil,
             tlsMilliseconds: nil, requestSentToResponseMilliseconds: 5460),

@@ -202,6 +202,7 @@ struct ReceiveTranslationTestView: View {
         draft = text
         if edited {
             revision = UUID()
+            translated = nil; provider = nil; elapsedMilliseconds = nil
             candidates.invalidateIfNeeded()
         }
     }
@@ -240,8 +241,8 @@ struct SettingsView: View {
     @State private var personalizationAvailable = false
     @State private var confirmingLearningClear = false
     @State private var showingTimingBreakdown = false
-    @State private var showingDevelopmentDiagnostics = false
-    @State private var geminiCallMode = GeminiCallMode.ordinary
+    @State private var geminiKey = ""
+    @State private var confirmingGeminiKeyDeletion = false
     @State private var openAIKey = ""
     @State private var confirmingOpenAIKeyDeletion = false
     private var languageOptions: [TranslationLanguage] {
@@ -307,10 +308,11 @@ struct SettingsView: View {
                 Section("AI 翻译") {
                     Picker("翻译引擎", selection: $model.settings.selectedProvider) {
                         Text("Apple 本地翻译").tag(AIProviderID.appleLocal)
-                        Text("Gemini AI（Flash-Lite）").tag(AIProviderID.gemini)
-                        Text("OpenAI（个人 API Key）").tag(AIProviderID.openAI)
+                        Text("Gemini AI").tag(AIProviderID.gemini)
+                        Text("OpenAI").tag(AIProviderID.openAI)
                     }
                     .accessibilityIdentifier("settings.aiProvider")
+                    .onChange(of: model.settings.selectedProvider) { _, _ in geminiKey = "" }
                     NavigationLink("本地语言管理") {
                         if #available(iOS 26.0, *) {
                             AppleTranslationLanguagesView()
@@ -320,6 +322,33 @@ struct SettingsView: View {
                         }
                     }
                     .accessibilityIdentifier("settings.localLanguages")
+                }
+                if model.settings.selectedProvider == .gemini {
+                    Section("Gemini AI") {
+                        LabeledContent("模型", value: "Gemini 3.5 Flash-Lite")
+                        LabeledContent("API Key", value: model.geminiKeyConfigured ? "已保存" : "未配置")
+                        Link("在 Google AI Studio 创建 Key", destination: URL(string: "https://aistudio.google.com/api-keys")!)
+                        SecureField("输入 Google AI Studio API Key", text: $geminiKey)
+                            .keyboardType(.asciiCapable)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .privacySensitive()
+                            .accessibilityIdentifier("settings.geminiKey")
+                        Button("保存 API Key") {
+                            model.saveGeminiKey(geminiKey)
+                            geminiKey = ""
+                        }
+                        .disabled(geminiKey.isEmpty)
+                        Toggle("允许键盘使用 Gemini Key", isOn: Binding(
+                            get: { model.geminiKeyboardAllowed }, set: { model.setGeminiKeyboardAccess($0) }))
+                            .disabled(!model.geminiKeyConfigured && !model.geminiKeyboardAllowed)
+                        if model.geminiKeyConfigured || model.geminiKeyboardAllowed {
+                            Button("删除本机 Gemini Key", role: .destructive) { confirmingGeminiKeyDeletion = true }
+                        }
+                        if let error = model.geminiKeyError { Text(error).font(.footnote).foregroundStyle(.red) }
+                        Text("Key 保存在本机钥匙串。翻译使用你自己的 Google 项目额度。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                 }
                 if model.settings.selectedProvider == .openAI {
                     Section("OpenAI · 个人测试") {
@@ -341,16 +370,7 @@ struct SettingsView: View {
                         }
                         .disabled(model.openAIBusy || openAIKey.isEmpty)
                         .accessibilityIdentifier("settings.saveOpenAIKey")
-                        Picker("OpenAI 模型", selection: Binding(
-                            get: { model.settings.providerConfigurations[AIProviderID.openAI.rawValue]?.modelID
-                                ?? APITranslationProvider.defaultOpenAIModelID },
-                            set: { model.setOpenAIModel($0) })) {
-                                ForEach(APITranslationProvider.openAIModels) { descriptor in
-                                    Text(descriptor.name).tag(descriptor.id)
-                                }
-                            }
-                            .disabled(model.openAIBusy)
-                            .accessibilityIdentifier("settings.openAIModel")
+                        LabeledContent("模型", value: "GPT-6 Luna")
                         Button {
                             Task { await model.testOpenAIConnection() }
                         } label: {
@@ -422,28 +442,16 @@ struct SettingsView: View {
                                 LabeledContent("尝试时间", value: record.recordedAt.formatted(date: .abbreviated, time: .standard))
                             }
                             if let modelID = record.modelID { LabeledContent("实际模型", value: modelID) }
-                            if let mode = record.geminiCallMode { LabeledContent("实际调用方式", value: mode.title) }
-                            timingRow("点击到首段文本", record.elapsedMilliseconds["firstText"])
+                            timingRow("点击到可解析译文", record.elapsedMilliseconds["firstText"])
                             timingRow("请求准备", record.elapsedMilliseconds["requestPrepared"])
-                            if record.elapsedMilliseconds["geminiClientReady"] != nil {
-                                timingRow("Firebase 与模型准备", timingInterval(record, "geminiClientReady", after: "requestPrepared"))
-                                timingRow("首轮提示词与校验准备", timingInterval(record, "networkStarted", after: "geminiClientReady"))
-                                timingRow("首轮 SDK 请求（含凭证与网络）", timingInterval(record, "responseCompleted", after: "networkStarted"))
-                                timingRow("纠正前校验与准备", timingInterval(record, "geminiEchoCorrectionStarted", after: "responseCompleted"))
-                                timingRow("纠正请求", timingInterval(record, "geminiEchoCorrectionCompleted", after: "geminiEchoCorrectionStarted"))
-                                let corrected = record.elapsedMilliseconds["geminiEchoCorrectionCompleted"] != nil
-                                let response = corrected ? "geminiEchoCorrectionCompleted" : "responseCompleted"
-                                let text = corrected ? "geminiCorrectionTextReady" : "geminiFirstTextReady"
-                                timingRow("提取译文", timingInterval(record, text, after: response))
-                                timingRow("校验并发布译文", timingInterval(record, "translationAvailable", after: text))
-                            } else if record.appleLocal != nil {
+                            if record.appleLocal != nil {
                                 timingRow("语言包检查", timingInterval(record, "appleReadinessCompleted", after: "appleReadinessStarted"))
                                 timingRow("Apple 本地翻译", timingInterval(record, "appleTranslationCompleted", after: "appleTranslationStarted"))
                                 timingRow("校验并发布译文", timingInterval(record, "translationAvailable", after: "appleTranslationCompleted"))
                             } else {
                                 timingRow(record.provider == .chatGPT ? "授权检查/恢复" : "凭证准备",
                                           timingInterval(record, "authorizationReady", after: "requestPrepared"))
-                                timingRow("发出请求前的目录与校验", timingInterval(record, "networkStarted", after: "authorizationReady"))
+                                timingRow("请求准备与校验", timingInterval(record, "networkStarted", after: "authorizationReady"))
                                 timingRow("请求至响应完成", record.responseMilliseconds)
                                 timingRow("解析并发布译文", timingInterval(record, "translationAvailable", after: "responseCompleted"))
                             }
@@ -453,21 +461,11 @@ struct SettingsView: View {
                                 if let effort = parameters.reasoningEffort { LabeledContent("推理强度", value: effort) }
                                 if let verbosity = parameters.verbosity { LabeledContent("输出详略", value: verbosity) }
                             }
-                            timingRow("请求开始到首段译文", record.firstTextMilliseconds)
+                            timingRow("请求开始到可解析译文", record.firstTextMilliseconds)
                             timingRow("网络建连耗时", record.connectionMilliseconds)
                             timingRow("键盘写入", record.keyboardWriteMilliseconds)
                             Text("建连只涵盖连接阶段。系统粘贴入口从交付文本开始计时。")
                                 .font(.footnote).foregroundStyle(.secondary)
-                        }
-                    }
-                    DisclosureGroup("开发诊断", isExpanded: $showingDevelopmentDiagnostics) {
-                        Picker("Gemini 调用方式", selection: $geminiCallMode) {
-                            ForEach(GeminiCallMode.allCases, id: \.self) { Text($0.title).tag($0) }
-                        }
-                        .accessibilityIdentifier("settings.geminiCallMode")
-                        .onChange(of: geminiCallMode) { _, mode in
-                            do { try SharedStore.live().setGeminiCallMode(mode) }
-                            catch { model.error = "无法保存 Gemini 调用方式。" }
                         }
                     }
                 }.accessibilityIdentifier("settings.translationTiming")
@@ -502,14 +500,10 @@ struct SettingsView: View {
                 Section("隐私与数据") {
                     Text("拼音输入和候选学习记录保存在设备本地，不需要向翻译模型发送拼音。发送或接收翻译时，只有你明确提交的原文会交给当前所选翻译引擎处理。")
                     Text("键盘仅在用户主动点击接收翻译或粘贴时尝试读取剪贴板；iOS 可能要求授权。不会后台持续监听剪贴板，也不会保存接收翻译历史。")
-                    Text("清除临时任务仅取消主 App 尚未完成的翻译请求及临时预览，不删除聊天记录、语言设置、Gemini 配置或拼音学习记录。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                    Button("清除主 App 临时翻译任务", role: .destructive) { model.clearAll() }
                 }
             }.navigationTitle("设置中心").onChange(of: model.settings) { _, _ in model.saveSettings() }
             .onAppear {
                 model.refreshTimingRecords()
-                geminiCallMode = (try? SharedStore.live().geminiCallMode()) ?? .ordinary
                 let snapshot = try? PinyinSelectionCounts.shared().load()
                 personalizationAvailable = snapshot?.version == 1
                 personalizationEnabled = snapshot?.enabled ?? true
@@ -539,10 +533,17 @@ struct SettingsView: View {
             } message: {
                 Text("只删除本机私有 Keychain 项及键盘共享副本；不会替你撤销 OpenAI 控制台中的密钥。")
             }
+            .confirmationDialog("删除本机 Gemini Key？", isPresented: $confirmingGeminiKeyDeletion, titleVisibility: .visible) {
+                Button("删除 Key 与键盘授权", role: .destructive) {
+                    geminiKey = ""
+                    model.deleteGeminiKey()
+                }
+                Button("取消", role: .cancel) {}
+            }
                 .sheet(isPresented: $showingOtherLanguages) {
                     OtherTranslationLanguageView { language in chooseTarget(language) }
                 }
-                .onDisappear { openAIKey = "" }
+                .onDisappear { openAIKey = ""; geminiKey = "" }
         }
     }
 }
@@ -671,7 +672,6 @@ private struct OpenAIDiagnosticDetailsView: View {
         LabeledContent("连接", value: http?.connectionReused.map { $0 ? "复用" : "新建" } ?? "N/A")
         LabeledContent("HTTP transaction 数", value: (http?.transactionCount).mapNumber ?? "N/A")
         LabeledContent("API 请求次数", value: record.openAIRequestAttempts.mapNumber ?? missing)
-        LabeledContent("SSE 事件数", value: details?.sseEvents.mapNumber ?? missing)
         LabeledContent("输入 Token", value: response?.inputTokens.mapNumber ?? missing)
         LabeledContent("输出 Token", value: response?.outputTokens.mapNumber ?? missing)
         LabeledContent("推理 Token", value: response?.reasoningTokens.mapNumber ?? missing)

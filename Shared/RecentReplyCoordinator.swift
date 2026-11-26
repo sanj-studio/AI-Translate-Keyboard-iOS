@@ -100,7 +100,7 @@ public enum RecentPasteFailure: Sendable {
     func applyReceiveSettings(_ settings: TranslationSettings) {
         var fresh = settings.receiveSettings; fresh.source = .automatic
         if !Self.sameConfiguration(direction, fresh) {
-            cancel(); translatedText = ""; revision = UUID()
+            cancel(); translatedText = ""; requestID = nil; revision = UUID()
         }
         direction = fresh
         notice = "接收目标已切换为\(fresh.target.name)。原文保留，点击翻译后才提交。"
@@ -123,10 +123,10 @@ public enum RecentPasteFailure: Sendable {
         guard fullAccess() else { candidates.invalidateIfNeeded(); return }
         do {
             var fresh = try readSettings().receiveSettings; fresh.source = .automatic
-            if !Self.sameConfiguration(direction, fresh) { cancel(); translatedText = ""; revision = UUID() }
+            if !Self.sameConfiguration(direction, fresh) { cancel(); translatedText = ""; requestID = nil; revision = UUID() }
             direction = fresh
             candidates.invalidateIfNeeded()
-        } catch { cancel(); translatedText = ""; notice = "接收语言设置暂不可用，原文仍保留；请在主 App 检查设置。" }
+        } catch { cancel(); translatedText = ""; requestID = nil; notice = "接收语言设置暂不可用，原文仍保留；请在主 App 检查设置。" }
     }
     /// Only the explicit Receive Translation action can paste and translate in one step.
     /// The legacy mode keeps its opt-in behavior and never starts translation on entry.
@@ -252,7 +252,7 @@ public enum RecentPasteFailure: Sendable {
                 switch outcome {
                 case .success: self.onEvent?(.translated)
                 case .failure(let error):
-                    self.translatedText = ""
+                    self.translatedText = ""; self.requestID = nil
                     self.notice = error is CancellationError ? "翻译已停止，原文保留。" : Self.safeFailure(error) + " 未显示成功译文，原文保留。"
                     if !self.current { self.clear(); self.notice = "本次消息已过期，请重新粘贴。" }
                 }

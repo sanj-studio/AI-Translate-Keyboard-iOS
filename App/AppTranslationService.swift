@@ -12,14 +12,14 @@ import Foundation
     func translateReceived(_ request: TranslationRequest, startedAt: DispatchTime = .now()) async throws -> TranslationResult {
         try await translate(request, geminiSurface: .appReceive, startedAt: startedAt)
     }
-    func translate(_ request: TranslationRequest, geminiSurface: FirebaseGeminiTranslationProvider.Surface,
-                           startedAt: DispatchTime, diagnosticMode: GeminiCallMode? = nil) async throws -> TranslationResult {
+    func translate(_ request: TranslationRequest, geminiSurface: TranslationSurface,
+                           startedAt: DispatchTime) async throws -> TranslationResult {
         let trace = TranslationTrace(requestID: request.id, provider: request.settings.selectedProvider, startedAt: startedAt)
         trace.mark(.requestPrepared)
         do {
             let store = try SharedStore.live()
             try SelectedProviderSafety.validate(request, current: store.settings())
-            let result = try await SelectedTranslationEngine.translate(request, trace: trace, surface: geminiSurface, diagnosticMode: diagnosticMode)
+            let result = try await SelectedTranslationEngine.translate(request, trace: trace, surface: geminiSurface)
             try Task.checkCancellation()
             try SelectedProviderSafety.validate(request, current: store.settings())
             guard result.requestID == request.id else { throw TranslationFailure.wrongRequest }

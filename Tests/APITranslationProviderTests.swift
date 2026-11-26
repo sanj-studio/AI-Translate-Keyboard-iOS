@@ -18,7 +18,7 @@ private struct APIWireFixture: APIHTTPTransport {
     let probe: APIRequestProbe
     let status: Int
     let body: Data
-    var type = "text/event-stream"
+    var type = "application/json; charset=UTF-8"
     var chunkSize = 1
     func perform(_ request: URLRequest, trace: TranslationTrace?,
                  onHeaders: @escaping @Sendable (HTTPURLResponse) async throws -> Void,
@@ -37,58 +37,118 @@ private struct APIWireFixture: APIHTTPTransport {
 }
 struct APITranslationProviderTests {
     private let offlineKey = "offline-test-credential-not-a-real-key"
-    private func request() throws -> TranslationRequest {
-        var settings = TranslationSettings(); settings.target = .english
-        return try TranslationRequest(source:"你好，明天9:30不见面好吗？🙂 https://example.com", settings:settings)
+
+    private func request(_ provider: AIProviderID) throws -> TranslationRequest {
+        var settings = TranslationSettings()
+        settings.selectedProvider = provider
+        settings.target = .english
+        settings.providerConfigurations[provider.rawValue] = .init(modelID: "legacy-model", allowKeyboard: true)
+        return try TranslationRequest(source: "你好，明天下午见。🙂", settings: settings)
     }
-    private func event(_ value: [String:Any]) throws -> Data {
-        var data = Data("data: ".utf8); data.append(try JSONSerialization.data(withJSONObject:value));data.append(Data("\n\n".utf8));return data
+
+    private func gemini(_ text: String, reason: String = "STOP") -> [String: Any] {
+        ["candidates": [["index": 0, "content": ["parts": [["thought": true, "text": "Hidden reasoning"], ["text": text]]],
+                          "finishReason": reason]],
+         "modelVersion": "gemini-3.5-flash-lite", "usageMetadata": ["promptTokenCount": 17, "candidatesTokenCount": 9, "totalTokenCount": 26]]
     }
-    private func gemini(_ text: String, reason: String = "STOP") throws -> Data {
-        try event(["candidates":[["index":0,"content":["parts":[["text":text]]],"finishReason":reason]]])
+
+    private func openAI(_ text: String, status: String = "completed") -> [String: Any] {
+        ["status": status, "model": "gpt-6-luna", "service_tier": "default", "error": NSNull(), "incomplete_details": NSNull(),
+         "output": [["type": "reasoning"], ["type": "message", "status": "completed", "content": [["type": "output_text", "text": text]]]],
+         "usage": ["input_tokens": 18, "output_tokens": 9, "output_tokens_details": ["reasoning_tokens": 0]]]
     }
-    @Test func outgoingAPIsUseOnlyOfficialHostsAndNeverPutCredentialsInURLs() throws {
-        for provider in [AIProviderID.gemini,.grok,.doubao,.openAI] {
-            let model = provider == .gemini ? "gemini-3.5-flash-lite" : provider == .grok ? "grok-4.7" :
-                provider == .openAI ? APITranslationProvider.defaultOpenAIModelID : "doubao-seed-2-0-mini-260428"
-            let api = APITranslationProvider(provider:provider, configuration:.init(modelID:model,reasoningEfforts:["low","high"]),
-                                              fastMode:true, credential:offlineKey)
-            let req = try api.makeRequest(request())
-            #expect(req.url?.scheme == "https" && req.url?.port == nil)
-            #expect(!req.url!.absoluteString.contains(offlineKey) && req.url?.user == nil && req.url?.password == nil)
-            #expect(req.httpMethod == "POST" && req.timeoutInterval == 90)
-            let body = try #require(JSONSerialization.jsonObject(with:req.httpBody!) as? [String:Any])
-            #expect(body["tools"] == nil || (body["tools"] as? [Any])?.isEmpty == true)
-            if provider == .gemini {
-                #expect(req.url?.host == "generativelanguage.googleapis.com")
-                #expect(req.value(forHTTPHeaderField:"x-goog-api-key") == offlineKey)
-                #expect(req.value(forHTTPHeaderField:"Authorization") == nil)
-                let generation = body["generationConfig"] as? [String:Any]
-                #expect((generation?["thinkingConfig"] as? [String:String])?["thinkingLevel"] == "MINIMAL")
-            } else {
-                #expect(req.value(forHTTPHeaderField:"Authorization") == "Bearer " + offlineKey)
-                #expect(body["tool_choice"] as? String == "none")
-                #expect(body["stream"] as? Bool == true)
-                if provider == .grok {
-                    #expect(req.url?.host == "api.x.ai" && req.url?.path == "/v1/responses")
-                    #expect(body["store"] as? Bool == false)
-                    #expect((body["reasoning"] as? [String:String])?["effort"] == "low")
-                } else if provider == .openAI {
-                    #expect(req.url?.host == "api.openai.com" && req.url?.path == "/v1/responses")
-                    #expect(body["store"] as? Bool == false)
-                    #expect((body["reasoning"] as? [String:String])?["effort"] == "none")
-                } else {
-                    #expect(req.url?.host == "ark.cn-beijing.volces.com")
-                    #expect((body["thinking"] as? [String:String])?["type"] == "disabled")
-                }
-            }
+
+    @Test(arguments: [AIProviderID.openAI, .gemini])
+    func fixedModelsSendOneOrdinaryRequestAndDecodeOnlyCompleteJSON(_ provider: AIProviderID) async throws {
+        let input = try request(provider)
+        let trace = TranslationTrace(requestID: input.id, provider: provider)
+        let probe = APIRequestProbe()
+        let output = "Hello, see you tomorrow afternoon. 🙂\n\nSecond paragraph."
+        let payload = provider == .gemini ? gemini(output) : openAI(output)
+        let wire = APIWireFixture(probe: probe, status: 200, body: try JSONSerialization.data(withJSONObject: payload))
+        let api = APITranslationProvider(provider: provider, credential: offlineKey, trace: trace, transport: wire)
+        let result = try await api.translate(input)
+        #expect(result.text == output && result.requestID == input.id)
+        #expect(await probe.count() == 1)
+        let request = try #require(await probe.last())
+        #expect(request.httpMethod == "POST" && request.value(forHTTPHeaderField: "Accept") == "application/json")
+        #expect(request.url?.absoluteString.contains(offlineKey) == false)
+        let body = try #require(request.httpBody)
+        let object = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        let timing = trace.finish(status: .succeeded)
+        #expect(timing.httpStatus == 200 && timing.responseMilliseconds != nil)
+        if provider == .openAI {
+            #expect(request.url?.absoluteString == "https://api.openai.com/v1/responses")
+            #expect(object["model"] as? String == "gpt-6-luna")
+            #expect(object["stream"] as? Bool == false && object["store"] as? Bool == false)
+            #expect((object["reasoning"] as? [String: String])?["effort"] == "none")
+            #expect((object["input"] as? [[String: String]])?.first?["content"] == input.cloudTranslationPrompt)
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer " + offlineKey)
+            #expect(timing.openAIRequestAttempts == 1 && timing.openAIResponse?.inputTokens == 18)
+        } else {
+            #expect(request.url?.absoluteString == "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent")
+            #expect(object["stream"] == nil && object["generationConfig"] == nil)
+            let contents = try #require(object["contents"] as? [[String: Any]])
+            #expect((contents.first?["parts"] as? [[String: String]])?.first?["text"] == input.cloudTranslationPrompt)
+            #expect(request.value(forHTTPHeaderField: "x-goog-api-key") == offlineKey)
+            #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+            #expect(timing.geminiUsageMetadata?.attempts == 1 && timing.geminiUsageMetadata?.total == 26)
         }
-        for bad in ["models/other", "x?key=bad", "x%2Fother", "x\nHeader", "", "https://invalid.example"] {
-            #expect(throws: APIProviderFailure.modelUnavailable) {
-                try APITranslationProvider(provider:.gemini, configuration:.init(modelID:bad),fastMode:true,credential:offlineKey).makeRequest(request())
-            }
+    }
+
+    @Test(arguments: [AIProviderID.openAI, .gemini])
+    func HTTPFailuresDoNotRetryOrExposeErrorBodies(_ provider: AIProviderID) async throws {
+        let input = try request(provider)
+        for (code, expected) in [(401, APIProviderFailure.invalidCredential), (403, .permissionDenied),
+                                 (404, .modelUnavailable), (429, .quotaExceeded), (503, .http(503))] {
+            let probe = APIRequestProbe()
+            let wire = APIWireFixture(probe: probe, status: code, body: Data(#"{"error":{"message":"private fixture"}}"#.utf8))
+            let api = APITranslationProvider(provider: provider, credential: offlineKey, transport: wire)
+            await #expect(throws: expected) { try await api.translate(input) }
+            #expect(await probe.count() == 1)
         }
     }
+
+    @Test(arguments: [AIProviderID.openAI, .gemini])
+    func InvalidOrIncompleteResponsesNeverBecomeTranslations(_ provider: AIProviderID) async throws {
+        let input = try request(provider)
+        let partial = provider == .openAI ? openAI("Partial", status: "incomplete") : gemini("Partial", reason: "MAX_TOKENS")
+        let complete = provider == .openAI ? openAI("A translation") : gemini("A translation")
+        let cases: [(Data, String, APIProviderFailure)] = [
+            (try JSONSerialization.data(withJSONObject: partial), "application/json", .incompleteResponse),
+            (try JSONSerialization.data(withJSONObject: complete), "text/event-stream", .malformedResponse),
+            (Data("{".utf8), "application/json", .malformedResponse)
+        ]
+        for (body, type, expected) in cases {
+            let probe = APIRequestProbe()
+            let wire = APIWireFixture(probe: probe, status: 200, body: body, type: type)
+            let api = APITranslationProvider(provider: provider, credential: offlineKey, transport: wire)
+            await #expect(throws: expected) { try await api.translate(input) }
+            #expect(await probe.count() == 1)
+        }
+        let probe = APIRequestProbe()
+        let empty = provider == .openAI ? openAI("  ") : gemini("  ")
+        let wire = APIWireFixture(probe: probe, status: 200, body: try JSONSerialization.data(withJSONObject: empty))
+        let api = APITranslationProvider(provider: provider, credential: offlineKey, transport: wire)
+        await #expect(throws: TranslationFailure.emptyOutput) { try await api.translate(input) }
+    }
+
+    @Test func cancellationAndUnsafeCredentialsDoNotStartRequests() async throws {
+        let input = try request(.openAI)
+        let probe = APIRequestProbe()
+        let wire = APIWireFixture(probe: probe, status: 200, body: Data())
+        for unsafe in ["", "Bearer abcdefghijklmnop", "https://example.com/key", "public\nkey"] {
+            let api = APITranslationProvider(provider: .openAI, credential: unsafe, transport: wire)
+            await #expect(throws: (any Error).self) { try await api.translate(input) }
+        }
+        let job = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await APITranslationProvider(provider: .openAI, credential: offlineKey, transport: wire).translate(input)
+        }
+        await #expect(throws: CancellationError.self) { try await job.value }
+        #expect(await probe.count() == 0)
+    }
+
     @Test func keychainQueryNamespacesPreventPrivateSharedWildcardCollision() {
         // SecItem queries without an explicit access group can search all accessible groups.
         // Distinct service namespaces are therefore required even on main-App reads/deletes.
@@ -124,133 +184,5 @@ struct APITranslationProviderTests {
         #expect(privateUnchanged == privateID) // Keyboard permission never rotates the private credential.
         let rotated=APIProviderCredentialEpoch.next(existingID:reopened,credentialMatches:false,newID:{ rotatedGrantID })
         #expect(rotated != reopened && rotated != firstGrant) // Key A→B is fenced too.
-    }
-    @Test func unknownModelsReceiveNoGuessedReasoningParameter() throws {
-        for (provider,model) in [(AIProviderID.gemini,"gemini-future"),(.grok,"grok-future")] {
-            let req = try APITranslationProvider(provider:provider,configuration:.init(modelID:model),fastMode:true,credential:offlineKey).makeRequest(request())
-            let body = try #require(JSONSerialization.jsonObject(with:req.httpBody!) as? [String:Any])
-            #expect(body["reasoning"] == nil)
-            #expect((body["generationConfig"] as? [String:Any])?["thinkingConfig"] == nil)
-        }
-    }
-    @Test func geminiUTF8StreamsMapOneRequestAndRecordFirstTextOnlyAfterRealText() async throws {
-        let probe = APIRequestProbe(), input = try request()
-        let trace = TranslationTrace(requestID:input.id,provider:.gemini)
-        let wire = APIWireFixture(probe:probe,status:200,body:try gemini("Hello, shall we not meet tomorrow at 9:30? 🙂 https://example.com"))
-        let result = try await APITranslationProvider(provider:.gemini,configuration:.init(modelID:"gemini-3.5-flash-lite"),
-            fastMode:true,credential:offlineKey,trace:trace,transport:wire).translate(input)
-        #expect(result.requestID == input.id)
-        #expect(result.text.contains("9:30") && result.text.contains("🙂"))
-        #expect(await probe.count() == 1)
-        let timing = trace.finish(status:.succeeded)
-        #expect(timing.firstTextMilliseconds != nil && timing.responseMilliseconds != nil)
-        #expect(timing.elapsedMilliseconds["parsed"] != nil)
-    }
-    @Test func HTTPFailuresAreSafeAndNeverFallbackOrRetry() async throws {
-        for (code,expected) in [(401,APIProviderFailure.invalidCredential),(403,.permissionDenied),(402,.quotaExceeded),(429,.quotaExceeded),(404,.modelUnavailable),(302,.http(302))] {
-            let probe=APIRequestProbe(), input=try request(), trace=TranslationTrace(requestID:UUID(),provider:.gemini)
-            let wire=APIWireFixture(probe:probe,status:code,body:Data("do not expose error body or secret".utf8))
-            await #expect(throws:expected) {
-                try await APITranslationProvider(provider:.gemini,configuration:.init(modelID:"gemini-3.5-flash-lite"),fastMode:true,credential:offlineKey,trace:trace,transport:wire).translate(input)
-            }
-            #expect(await probe.count() == 1)
-            #expect(trace.finish(status:.failed).firstTextMilliseconds == nil)
-            #expect(expected.errorDescription?.contains("secret") == false)
-        }
-    }
-    @Test func boundedErrorCodeClassificationDoesNotLeakBodiesOrMislabelArkQuota() async throws {
-        for (code,remoteCode,expected) in [(403,"QuotaExceeded.FreeTier",APIProviderFailure.quotaExceeded),(400,"API_KEY_INVALID",.invalidCredential)] {
-            let probe=APIRequestProbe(), bytes=try JSONSerialization.data(withJSONObject:["error":["code":remoteCode,"message":"PRIVATE_ERROR_MUST_NOT_APPEAR"]])
-            let wire=APIWireFixture(probe:probe,status:code,body:bytes,type:"application/json")
-            await #expect(throws:expected) {
-                try await APITranslationProvider(provider:.doubao,configuration:.init(modelID:"doubao-seed-2-0-mini-260428"),fastMode:true,credential:offlineKey,transport:wire).translate(request())
-            }
-            #expect(expected.errorDescription?.contains("PRIVATE_ERROR") == false)
-            #expect(await probe.count() == 1)
-        }
-        var decoder=APIProviderSSEDecoder(provider:.doubao)
-        #expect(throws:APIProviderFailure.quotaExceeded) {
-            try decoder.append(event(["error":["code":"InsufficientBalance","message":"PRIVATE_ERROR_MUST_NOT_APPEAR"]]))
-        }
-    }
-    @Test func refusalEmptyTruncatedAndToolEventsAreNeverAccepted() async throws {
-        let fixtures: [(Data,APIProviderFailure?)] = [
-            (try gemini("partial",reason:"MAX_TOKENS"),.incompleteResponse),
-            (try gemini("blocked",reason:"SAFETY"),.refused),
-            (try event(["candidates":[["content":["parts":[["functionCall":["name":"search"]]]],"finishReason":"STOP"]]]),.refused),
-            (try event(["candidates":[["content":["parts":[["text":"unfinished"]]]]]]),.incompleteResponse)
-        ]
-        for (body,failure) in fixtures {
-            var decoder=APIProviderSSEDecoder(provider:.gemini)
-            #expect(throws:failure!) {try decoder.append(body);_ = try decoder.result()}
-        }
-        var empty=APIProviderSSEDecoder(provider:.gemini)
-        try empty.append(gemini(" \n"))
-        #expect(throws:TranslationFailure.emptyOutput) {try empty.result()}
-        let oversized=Data(repeating:UInt8(ascii:"x"),count:2_000_001)
-        var bounded=APIProviderSSEDecoder(provider:.gemini)
-        #expect(throws:APIProviderFailure.malformedResponse) {try bounded.append(oversized)}
-    }
-    @Test func responsesRequireCompletedMatchingFinalOutputAndIgnoreThoughts() throws {
-        var bytes=try event(["type":"response.reasoning_summary_text.delta","delta":"private thoughts"])
-        bytes.append(try event(["type":"response.output_text.delta","delta":"Hello 🙂"]))
-        let output:[[String:Any]]=[["type":"reasoning"],["type":"message","status":"completed","content":[["type":"output_text","text":"Hello 🙂"]]]]
-        bytes.append(try event(["type":"response.completed","response":["status":"completed","output":output]]))
-        var decoder=APIProviderSSEDecoder(provider:.grok)
-        for byte in bytes {try decoder.append(Data([byte]))}
-        #expect(try decoder.result() == "Hello 🙂")
-        var mismatch=APIProviderSSEDecoder(provider:.grok)
-        try mismatch.append(event(["type":"response.output_text.delta","delta":"wrong"]))
-        #expect(throws:APIProviderFailure.incompleteResponse) {
-            try mismatch.append(event(["type":"response.completed","response":["status":"completed","output":output]]))
-        }
-    }
-    @Test func arkRequiresStopAndDoneDoesNotReturnReasoningOrTools() throws {
-        var body=try event(["choices":[["index":0,"delta":["reasoning_content":"ignored thoughts"],"finish_reason":NSNull()]]])
-        body.append(try event(["choices":[["index":0,"delta":["content":"你好"],"finish_reason":"stop"]]]))
-        var missingDone=APIProviderSSEDecoder(provider:.doubao)
-        try missingDone.append(body)
-        #expect(throws:APIProviderFailure.incompleteResponse) {try missingDone.result()}
-        body.append(Data("data: [DONE]\n\n".utf8))
-        var complete=APIProviderSSEDecoder(provider:.doubao);try complete.append(body)
-        #expect(try complete.result() == "你好")
-        var tool=APIProviderSSEDecoder(provider:.doubao)
-        #expect(throws:APIProviderFailure.refused) {
-            try tool.append(event(["choices":[["delta":["tool_calls":[["id":"public-test"]]],"finish_reason":"tool_calls"]]]))
-        }
-    }
-    @Test func catalogsAndArkTokenizationVerificationAreNotFakeTranslation() async throws {
-        let models:[String:Any] = ["models":[["name":"models/gemini-3.5-flash-lite","supportedGenerationMethods":["generateContent"]],
-            ["name":"models/image-model","supportedGenerationMethods":["generateContent"]],
-            ["name":"models/embedding","supportedGenerationMethods":["embedContent"]]]]
-        let probe=APIRequestProbe()
-        let wire=APIWireFixture(probe:probe,status:200,body:try JSONSerialization.data(withJSONObject:models),type:"application/json")
-        let catalog=try await APITranslationProvider.verifyConnection(provider:.gemini,credential:offlineKey,transport:wire)
-        #expect(catalog.map(\.id) == ["gemini-3.5-flash-lite"])
-        #expect(await probe.count() == 1)
-        let arkProbe=APIRequestProbe()
-        let tokenization:[String:Any] = ["object":"list","data":[["object":"tokenization","index":0,"total_tokens":4]]]
-        let arkWire=APIWireFixture(probe:arkProbe,status:200,body:try JSONSerialization.data(withJSONObject:tokenization),type:"application/json")
-        _ = try await APITranslationProvider.verifyConnection(provider:.doubao,credential:offlineKey,transport:arkWire)
-        #expect(await arkProbe.count() == 1)
-        let actual=try #require(await arkProbe.last())
-        #expect(actual.url?.path == "/api/v3/tokenization")
-        let payload=try #require(JSONSerialization.jsonObject(with:actual.httpBody!) as? [String:Any])
-        #expect(payload["text"] as? String == "公开连接测试")
-        #expect(payload["messages"] == nil && payload["stream"] == nil)
-    }
-    @Test func cancellationAndCredentialInjectionFailWithoutRequests() async throws {
-        for secret in ["", "Bearer abcdefghi", "header\nkey", "https://example.com/key", "密钥"] {
-            #expect(throws:(any Error).self) {try APITranslationProvider.validateCredential(secret)}
-        }
-        let probe=APIRequestProbe()
-        let wire=APIWireFixture(probe:probe,status:200,body:try gemini("not used"))
-        let task=Task {
-            try Task.checkCancellation()
-            return try await APITranslationProvider(provider:.gemini,configuration:.init(modelID:"gemini-3.5-flash-lite"),fastMode:true,credential:offlineKey,transport:wire).translate(request())
-        }
-        task.cancel()
-        await #expect(throws:CancellationError.self) {try await task.value}
-        #expect(await probe.count() == 0)
     }
 }

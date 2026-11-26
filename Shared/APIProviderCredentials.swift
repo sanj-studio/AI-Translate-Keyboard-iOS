@@ -51,7 +51,7 @@ public enum APIProviderCredentials {
         var insert = q; insert[kSecValueData] = bytes; insert[kSecAttrAccessible] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         guard SecItemAdd(insert as CFDictionary, nil) == errSecSuccess else { throw APIProviderFailure.keychainUnavailable }
     }
-    /// Call after verifyConnection succeeds. It stores no model output or account profile.
+    /// Stores the credential locally. Saving does not prove API or quota availability.
     public static func save(_ credential: String, provider: AIProviderID, allowKeyboard: Bool = false) throws {
         guard provider != .chatGPT else { throw APIProviderFailure.unsupportedProvider }
         try APITranslationProvider.validateCredential(credential)
@@ -71,6 +71,10 @@ public enum APIProviderCredentials {
     }
     public static func read(provider: AIProviderID, keyboardOnly: Bool = false) throws -> String {
         try readRecord(provider, shared:keyboardOnly).secret
+    }
+    static func readWithIdentity(provider: AIProviderID, keyboardOnly: Bool) throws -> (secret: String, id: UUID) {
+        let record = try readRecord(provider, shared: keyboardOnly)
+        return (record.secret, record.id)
     }
     /// Non-secret identity for fencing in-flight requests when a credential changes.
     public static func identity(provider: AIProviderID, keyboardOnly: Bool = false) throws -> UUID {

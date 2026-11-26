@@ -44,6 +44,90 @@ import Testing
         let model = f.receiver(gate); model.activate(); try paste(text, into: model); return model
     }
 
+    @Test func receiveTranslationDoesNotDisplayAnAddedSourceLanguageHeader() async throws {
+        let fixture = Fixture(), gate = Gate()
+        fixture.now = Date()
+        fixture.settings.selectedProvider = .gemini
+        let source = "พรุ่งนี้เธอจะไปไหน"
+        let receiver = try prepared(fixture, gate, text: source)
+        receiver.translate()
+        await settle { gate.requests.count == 1 }
+        try gate.reply("源语言：泰语\n明天你要去哪里？")
+        await settle { !receiver.working }
+        #expect(receiver.sourceText == source)
+        #expect(receiver.translatedText == "明天你要去哪里？")
+        #expect(receiver.requestID == gate.requests.first?.id && gate.requests.count == 1)
+    }
+
+    @Test func successiveThaiEnglishAndJapanesePastesAlwaysHaveFreshRequestIDsAndNoPreviousResult() async throws {
+        let fixture = Fixture(), gate = Gate()
+        fixture.now = Date()
+        fixture.settings.selectedProvider = .openAI
+        fixture.settings.providerConfigurations[AIProviderID.openAI.rawValue] = .init(allowKeyboard: true)
+        let samples = [
+            ("พรุ่งนี้เธอจะไปไหน", "源语言：泰语\r\n明天你要去哪里？", "明天你要去哪里？"),
+            ("อย่าเพิ่งส่งนะ", "翻译结果：先别发哦。", "先别发哦。"),
+            ("ฉันจะไปพรุ่งนี้\n\nแล้วโทรหานะ", "中文译文：\n我明天去。\n\n到时候给你打电话哦。", "我明天去。\n\n到时候给你打电话哦。"),
+            ("Good morning", "Source language: English\nTranslation: 早上好。", "早上好。"),
+            ("また明日", "译文：\n明天见。", "明天见。"),
+            ("また明日", "明天见。", "明天见。")
+        ]
+        let receiver = fixture.receiver(gate)
+        receiver.activate()
+        var previousIDs = Set<UUID>()
+        for (index, sample) in samples.enumerated() {
+            #expect(receiver.receiveAndTranslate([sample.0], epoch: receiver.nativePasteEpoch))
+            #expect(receiver.translatedText.isEmpty && receiver.sourceText == sample.0)
+            await settle { gate.requests.count == index + 1 }
+            let request = try #require(gate.requests.last)
+            #expect(request.settings.source == .automatic && request.settings.target == .chinese)
+            #expect(request.source == sample.0 && previousIDs.insert(request.id).inserted)
+            try gate.reply(sample.1)
+            await settle { !receiver.working }
+            #expect(receiver.requestID == request.id && receiver.translatedText == sample.2)
+        }
+        #expect(gate.requests.count == samples.count)
+    }
+
+    @Test func aLateResultNeverOverridesNewPasteEvenIfTheCancelledProviderReturnsIt() async throws {
+        let fixture = Fixture(), oldGate = Gate(), freshGate = Gate()
+        fixture.now = Date()
+        fixture.settings.selectedProvider = .gemini
+        let first = "พรุ่งนี้เธอจะไปไหน", second = "วันนี้ฉันไม่ไป"
+        let receiver = RecentReplyCoordinator(settings: { fixture.settings }, fullAccess: { true }, now: { fixture.now },
+            translate: { request in
+                let gate = request.source == first ? oldGate : freshGate
+                return try await gate.wait(request)
+            })
+        receiver.activate()
+        #expect(receiver.receiveAndTranslate([first], epoch: receiver.nativePasteEpoch))
+        await settle { oldGate.requests.count == 1 }
+        #expect(receiver.receiveAndTranslate([second], epoch: receiver.nativePasteEpoch))
+        await settle { freshGate.requests.count == 1 }
+        #expect(receiver.sourceText == second && receiver.translatedText.isEmpty)
+        try freshGate.reply("源语言：泰语\n译文：我今天不去。")
+        await settle { !receiver.working }
+        let finalID = try #require(freshGate.requests.first?.id)
+        try oldGate.reply("明天你要去哪里？")
+        for _ in 0..<30 { await Task.yield() }
+        #expect(receiver.sourceText == second && receiver.translatedText == "我今天不去。")
+        #expect(receiver.requestID == finalID && oldGate.requests.count == 1 && freshGate.requests.count == 1)
+    }
+
+    @Test func metadataWithoutAnyTranslationFailsAndRetainsTheOriginal() async throws {
+        let fixture = Fixture(), gate = Gate()
+        fixture.now = Date()
+        fixture.settings.selectedProvider = .gemini
+        let receiver = try prepared(fixture, gate, text: "สวัสดีครับ")
+        receiver.translate()
+        await settle { gate.requests.count == 1 }
+        try gate.reply("源语言：泰语\n中文译文：\n  ")
+        await settle { !receiver.working }
+        #expect(receiver.translatedText.isEmpty && receiver.requestID == nil)
+        #expect(receiver.sourceText == "สวัสดีครับ" && receiver.notice.contains("未返回有效译文"))
+        #expect(gate.requests.count == 1)
+    }
+
     @Test func enteringAndReloadingNeverLoadOldOCRCacheOrSubmitTranslation() async throws {
         let f = Fixture(), gate = Gate()
         let model = f.receiver(gate)
@@ -95,7 +179,7 @@ import Testing
         #expect(model.sourceText.isEmpty && model.translatedText.isEmpty && !model.working)
     }
     #if SWIFT_PACKAGE
-    @Test func unavailableGeminiDoesNotFallBackToChatGPT() async throws {
+    @Test func missingGeminiKeyDoesNotFallBackToAnotherProvider() async throws {
         let fixture = Fixture()
         fixture.settings.selectedProvider = .gemini
         fixture.now = Date()
@@ -104,7 +188,7 @@ import Testing
         try paste("สวัสดี", into: model)
         model.translate()
         await settle { !model.working }
-        #expect(model.notice.contains("Firebase Gemini 配置"))
+        #expect(model.notice.contains("未连接") || model.notice.contains("钥匙串") || model.notice.contains("凭证"))
         #expect(model.sourceText == "สวัสดี" && model.translatedText.isEmpty)
     }
     #endif
