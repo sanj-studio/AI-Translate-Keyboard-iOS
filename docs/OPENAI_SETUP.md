@@ -1,44 +1,29 @@
-# Use your own OpenAI API key
+# 配置 OpenAI API Key
 
-[Installation](INSTALLATION.md) · [Troubleshooting](TROUBLESHOOTING.md) · [Security](../SECURITY.md)
+[安装手册](INSTALLATION.md) · [故障排查](TROUBLESHOOTING.md) · [安全与隐私](../SECURITY.md) · [English](OPENAI_SETUP.en.md)
 
-This app uses **GPT-6 Luna** (`gpt-6-luna`) through the OpenAI **Responses API** on `api.openai.com`. The app displays the fixed model under **模型**. API usage and billing are separate from a ChatGPT subscription. You need access to an API project, an active API billing arrangement if required by that project, and a model the project can use. [OpenAI developer quickstart](https://developers.openai.com/api/docs/quickstart) · [API pricing](https://openai.com/api/pricing/)
+本应用使用 OpenAI Responses API，固定模型为 **GPT-6 Luna**（`gpt-6-luna`）。OpenAI API 用量和 ChatGPT 订阅分开计算。测试前确认自己的项目有模型访问权限和可用额度。[OpenAI API 价格](https://openai.com/api/pricing/)
 
-## 1. Create a project key with only the needed access
+## 创建并保存自己的 Key
 
-1. Sign in to the [OpenAI API Platform](https://platform.openai.com/). Select your own organization and project, or create a project just for the keyboard. Confirm your organization’s [Billing](https://platform.openai.com/settings/organization/billing/overview) status and choose a spending level you are comfortable with.
-2. In the selected project, open [API Keys](https://platform.openai.com/api-keys), choose **Create new secret key**, and give it a recognizable name. Prefer a project-scoped restricted key. Allow write access to the Responses endpoint (`POST /v1/responses`) and keep unrelated capabilities disabled. The app needs no model-list permission.
-3. Set alerts and review model and request limits in the project’s **Limits** settings when available. Check whether a budget is an alert threshold or enforced as a hard limit in your project. Review actual consumption in [Usage](https://platform.openai.com/usage). A request-per-minute failure and a depleted billing balance require different fixes. [Managing API projects and limits](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform)
-4. Copy the secret from the create dialog and go directly to the app’s secure field. The platform typically shows the full secret only at creation. Keep it out of screenshots, chats, Git and shared files. Delete any clipboard copy after saving.
+1. 在 [OpenAI API 平台](https://platform.openai.com/) 选择自己管理的组织和项目，并核对[计费设置](https://platform.openai.com/settings/organization/billing/overview)及[项目用量](https://platform.openai.com/usage)。
+2. 打开 [API Keys](https://platform.openai.com/api-keys)，点 **Create new secret key**。建议创建项目专用、受限的 Key，只开放应用所需的 Responses 写入权限（`POST /v1/responses`）。本应用无需读取模型目录。[OpenAI 项目权限说明](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform)
+3. 在 iPhone 打开「设置中心 → AI 翻译 → 翻译引擎」，选「OpenAI」。在「OpenAI · 个人测试」将密钥粘贴到「输入限时、限权 API Key」，点「保存到本机 Keychain」。保存后清理剪贴板副本。
+4. 点「用一次公开短句测试连接」，只发送一次公开样本。这次会占用你自己的 API 额度。
 
-Device-side keys are for your own development and personal testing, using a short-lived, restricted key. OpenAI recommends a protected backend for apps distributed to other users. [OpenAI key safety](https://help.openai.com/en/articles/5112595-best-practices-for-api-key-safety)
+## 授权键盘并测试
 
-## 2. Save the key and try one app translation
+1. 在「OpenAI · 键盘授权」打开「允许 AI翻译键盘使用此 Key」。这个开关为键盘创建单独的本机共享钥匙串副本。
+2. 在 iPhone 的系统键盘设置给 AI 翻译键盘开启「允许完全访问」。
+3. 在空白备忘录输入「你好」，点「发送翻译」。再复制一条英文公开短句，点「接收翻译」，核对译文和当前引擎。
 
-1. Open **设置中心 → AI 翻译 → 翻译引擎** and select **OpenAI**.
-2. Under **OpenAI · 个人测试**, enter your key into **输入限时、限权 API Key**, then tap **保存到本机 Keychain**. Keyboard authorization is a separate step.
-3. Tap **用一次公开短句测试连接** to send one translation request using `Hello, have a nice day.` as the source. The request can consume API quota. For a second test using your own public example, open **发送翻译**, type `你好`, and tap **翻译**.
+## 常见错误和更换 Key
 
-## 3. Authorize the keyboard separately
-
-1. Under **OpenAI · 键盘授权**, turn on **允许 AI翻译键盘使用此 Key**. The app writes an independent device-only shared Keychain copy for the extension.
-2. Enable **Allow Full Access** for the keyboard in iPhone Settings if you want to use cloud translation inside other apps. This permission and the OpenAI key-sharing toggle are separate.
-3. In Notes, switch to **AI翻译键盘**, type a public phrase, and tap **发送翻译**. For receiving, copy a public phrase, select **接收翻译**, and follow the paste or translate prompt. Verify that the displayed engine is OpenAI.
-
-## 4. Fix common API failures
-
-| Error | What to check |
+| 提示 | 检查项目 |
 | --- | --- |
-| 401 | Paste a current, complete API key from the intended project. If the key was deleted or revoked, replace it. |
-| 403 | Confirm Responses endpoint write permission, project membership, applicable model access, and whether the API is supported in your region. If only the keyboard fails locally, check its separate key authorization and the two signed Keychain groups. |
-| 404 or model unavailable | Confirm that your API project has access to `gpt-6-luna` and that any project model restrictions allow it. |
-| 429 | Check the error category, project Usage and limits. Back off for rate limits. Review billing or project/organization spending limits for an insufficient-quota error. Repeated requests can make rate limits worse. |
-| Timeout or connection interrupted | Check the network and service status. Allow the current attempt to end and retry manually with a short public sample. The keyboard keeps the original draft. |
+| 401 | 核对 Key 是否完整、是否属于正确项目，以及是否已被撤销。 |
+| 403 或 404 | 核对项目能否使用固定模型、Responses 写入权限和地区资格。主 App 成功但键盘失败时，先检查两处键盘权限和共享 Keychain 配置。 |
+| 429 | 区分请求限速和余额或项目额度不足，核对项目用量与服务错误。 |
+| 超时或断线 | 保留原文，检查网络与服务状态；恢复后用一条公开短句手动重试。 |
 
-[OpenAI API error guide](https://developers.openai.com/api/docs/guides/error-codes) · [API rate limits and quota](https://help.openai.com/en/articles/5955604-troubleshooting-api-rate-limits-and-429-errors) · [OpenAI status](https://status.openai.com/)
-
-## 5. Replace or clear a key
-
-To rotate a key, create a new restricted key, save it in the same secure input, confirm the app test works, and re-enable keyboard authorization if wanted. Revoke the old credential in the platform’s API Keys page.
-
-To remove keyboard access only, use **取消键盘授权**. To delete both local copies, under **OpenAI · 凭据管理** tap **删除本机 OpenAI API Key** and confirm. Use the API Platform to revoke a server-side key. Deleting it locally does not revoke it there. The app retains your selected engine and will ask for a valid key on the next OpenAI request.
+更换 Key 时，在同一输入框保存新 Key 后按需重新授权键盘，再从平台撤销旧 Key。「取消键盘授权」只删除键盘副本。「删除本机 OpenAI API Key」会删除本机两份副本。要令泄露的 Key 失效，请在 OpenAI 平台撤销。[错误代码参考](https://developers.openai.com/api/docs/guides/error-codes) · [密钥安全指南](https://help.openai.com/en/articles/5112595-best-practices-for-api-key-safety)

@@ -1,13 +1,13 @@
-# Install AI Translate Keyboard on your own iPhone
+# 从零安装 AI 翻译键盘到自己的 iPhone
 
-[简体中文](INSTALLATION.zh-CN.md) · [Back to README](../README.md)
+[返回首页](../README.md) · [English](INSTALLATION.en.md)
 
-The app and keyboard have Chinese UI labels. This guide shows the labels to look for. The first build below needs no API keys.
+先完成本地编译与基本输入，再配置所需的翻译服务。首次编译无需填写 API Key。
 
-## 1. Install Xcode and open the project
+## 1. 安装 Xcode 和克隆仓库
 
-1. Install Xcode 26.3 or a newer version that supports your iPhone’s iOS version. Open Xcode and install the iOS platform support if requested. [Xcode support](https://developer.apple.com/support/xcode/)
-2. Open Terminal, select your development folder, and clone the repository.
+1. 在 Mac 安装 Xcode 26.3，或支持自己设备系统版本的更新版 Xcode。首次打开 Xcode 时，按提示安装 iOS 平台支持。[Xcode 支持情况](https://developer.apple.com/support/xcode/)
+2. 在终端进入你用于开发的目录，执行以下命令。
 
    ```sh
    git clone https://github.com/sanj-labs/AI-Translate-Keyboard-iOS.git
@@ -15,49 +15,49 @@ The app and keyboard have Chinese UI labels. This guide shows the labels to look
    open AIChatTranslator.xcodeproj
    ```
 
-3. The shared scheme to run is **AIChatTranslator**. You don’t need to open the internal `.xcworkspace` nested inside the project bundle.
+3. 运行时选择共享 Scheme **AIChatTranslator**。只需打开外层 `.xcodeproj`。
 
-## 2. Set your bundle IDs and signing team
+## 2. 配置自己的 Bundle ID 和 Team
 
-1. In **Xcode → Settings → Accounts** (named **Apple Accounts** in some releases), sign in with your own Apple Account. Accept any required Apple developer agreement.
-2. Select the blue **AIChatTranslator** project icon. Under **PROJECT → AIChatTranslator → Build Settings**, show **All** settings, then find `AICT_APP_BUNDLE_ID` and `AICT_APP_GROUP_ID` under **User-Defined**. Set both for Debug and Release. Choose values unique to your team. For example:
+1. 打开 **Xcode → Settings → Accounts**。部分版本将此项命名为 **Apple Accounts**。用自己的 Apple Account 登录，按提示接受开发者协议。
+2. 在左侧点击蓝色工程图标，选择 **PROJECT → AIChatTranslator → Build Settings**，切换到 **All**，在 **User-Defined** 查找下列两个设置。给 Debug 和 Release 都设置同样的值。请将示例改为自己团队可注册的唯一标识。
 
-   | Setting | Example |
+   | 构建设置 | 示例 |
    | --- | --- |
    | `AICT_APP_BUNDLE_ID` | `com.example.reader.aitranslate` |
    | `AICT_APP_GROUP_ID` | `group.com.example.reader.aitranslate` |
 
-3. Under **TARGETS**, inspect both build products. **AIChatTranslator** should resolve to `com.example.reader.aitranslate`; **AITranslateKeyboard** should resolve to `com.example.reader.aitranslate.keyboard`. The project derives the extension ID from the root. If **General → Identity → Bundle Identifier** still shows the example shipped with the repository, inspect the project settings and remove accidental target-level overrides.
-4. Select **Signing & Capabilities** separately in both targets. Check **Automatically manage signing** and select the same Team for both, in Debug and Release. Let Xcode create or fetch the development certificate and matching provisioning profiles.
+3. 在 **TARGETS** 下检查两项。主 App **AIChatTranslator** 的 Bundle ID 应为 `com.example.reader.aitranslate`，扩展 **AITranslateKeyboard** 应为 `com.example.reader.aitranslate.keyboard`。扩展标识由工程自动加 `.keyboard`。在各 Target 的 **General → Identity → Bundle Identifier** 或 **Build Settings** 确认最终值，遇到仍显示示例值的情况时检查是否有 Target 单独覆盖了工程设置。
+4. 分别进入两个 Target 的 **Signing & Capabilities**，勾选 **Automatically manage signing**，Debug 和 Release 均选择同一个 Team。等待 Xcode 创建或下载证书和匹配的描述文件。
 
-## 3. Verify App Groups and Keychain Sharing
+## 3. 核对 App Groups 和 Keychain Sharing
 
-- In **Signing & Capabilities → App Groups**, select the same registered `group.…` value for both targets. Use **+ Capability** if the section is absent. If your group is missing, register it via the group control in Xcode or via **Certificates, Identifiers & Profiles** if your role has access. Refresh the list and select the group in both targets.
-- In **Keychain Sharing**, confirm each target’s own private access group and the shared group. The template entitlements are [Config/App.entitlements](../Config/App.entitlements) and [Config/Keyboard.entitlements](../Config/Keyboard.entitlements). Xcode prefixes these Keychain groups using `$(AppIdentifierPrefix)`. Both signed products must have the same prefixed shared Keychain value. The build setting `AICT_KEYCHAIN_PREFIX` defaults to your Team ID plus a period. If an older App ID uses a different App Identifier Prefix, set this value for both configurations to the actual shared prefix plus a period. The private group differs because it contains that target’s own bundle identifier. The App Groups entitlement itself contains the unprefixed `group.…` value.
-- These settings let the app and the keyboard read the same settings. An OpenAI key is copied into the shared Keychain group only after you grant keyboard access in the app. Recover from provisioning errors by fixing the identifier, team or capability in Xcode. Keep the capabilities enabled for the full translation flow. [Configure App Groups](https://developer.apple.com/documentation/xcode/configuring-app-groups) · [Share Keychain items](https://developer.apple.com/documentation/security/sharing-access-to-keychain-items-among-a-collection-of-apps)
+- 两个 Target 的 **Signing & Capabilities → App Groups** 都要勾选你刚才设置的同一个 `group.…`。若面板里缺少能力，用 **+ Capability** 添加。若列表没有该组，用 Xcode 创建组，或在团队有权限时到 Apple **Certificates, Identifiers & Profiles** 注册，再刷新 Xcode 并在两个 Target 都勾选。
+- 在 **Keychain Sharing** 检查每个 Target 自己的私有访问组，以及两者共同使用的共享访问组。配置在 [Config/App.entitlements](../Config/App.entitlements) 和 [Config/Keyboard.entitlements](../Config/Keyboard.entitlements)。Xcode 会用 `$(AppIdentifierPrefix)` 展开签名所需前缀。构建设置 `AICT_KEYCHAIN_PREFIX` 默认使用 Team ID 加英文句点。旧 App ID 的 App Identifier Prefix 如与 Team ID 不同，两个配置都要填真实共同前缀，并保留末尾句点。实际签名后的共享 Keychain 条目两边应完全相同，私有条目分别按各自 Bundle ID 区分。App Groups 条目本身直接使用 `group.…`。
+- 主 App 的偏好、键盘侧设置等依赖共享容器。OpenAI 和 Gemini 的共享 Keychain 副本只在你明确授权键盘后创建。签名失败应修正组、标识及 Team，完整翻译功能依赖这些权限。[配置 App Groups](https://developer.apple.com/documentation/xcode/configuring-app-groups) · [共享 Keychain 项](https://developer.apple.com/documentation/security/sharing-access-to-keychain-items-among-a-collection-of-apps)
 
-### Free Personal Team
+### 免费账户能做到什么
 
-Apple lists **App Groups** and **Keychain Sharing** as available in iOS for registered free developers. **App Attest** requires paid program membership, and the iOS keyboard extension cannot use App Attest. **DeviceCheck** for the standard Gemini configuration needs an Apple-issued DeviceCheck server key for your team; the capability listing for App Groups and Keychain Sharing does not give you that key. The [Gemini guide](GEMINI_SETUP.md) has a separate Debug Provider workflow for local development. [Apple’s current iOS capability list](https://developer.apple.com/help/account/reference/supported-capabilities-ios/)
+Apple 官方 iOS 能力表在免费 Apple Developer 一栏列出 **App Groups** 和 **Keychain Sharing**。核对两个目标生成的描述文件，确认共享权限。云端引擎的 API Key 单独配置。[Apple 官方能力表](https://developer.apple.com/help/account/reference/supported-capabilities-ios/)
 
-Personal Team development profiles expire **seven days after issuance**. Run the scheme again from Xcode to re-sign and re-install with the same bundle IDs and team. Apple also applies device and App ID quotas. The app and keyboard from this clean source were signed locally with existing seven-day Personal Team profiles. Both signed bundles matched their App Groups and Keychain Sharing entitlements. Creating new profiles with a different free account, installing on an iPhone, and making live provider requests from this checkout were **NOT_TESTED**. [Apple’s Personal Team rules](https://developer.apple.com/help/account/basics/about-your-developer-account/)
+**免费 Personal Team 描述文件从签发起七天到期**。到期后保持同一 Team 和 Bundle ID，从 Xcode 重新编译、签名并运行。Apple 还对注册设备和 App ID 施加配额。早期公开版曾用已有的 Personal Team 描述文件核对主 App 和键盘的两项共享能力。Build 112 公开源码的 Release 编译已验证。新账户生成描述文件、真机安装及云端调用仍需按本手册实际核对。[Apple Personal Team 规则](https://developer.apple.com/help/account/basics/about-your-developer-account/)
 
-## 4. Install and turn on the keyboard
+## 4. 真机编译、安装及添加键盘
 
-1. Connect your unlocked iPhone and confirm **Trust This Computer** if prompted. In Xcode, open **Window → Devices and Simulators** (or **Device Hub**), wait for pairing, and select your iPhone in the run destination menu.
-2. If required, open **Settings → Privacy & Security → Developer Mode** on the iPhone, switch it on, restart, and confirm the prompt after unlocking. Developer Mode may only appear after pairing starts. [Apple’s Developer Mode instructions](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)
-3. Select scheme **AIChatTranslator** and press **Run** (⌘R). This installs the app and its embedded `AITranslateKeyboard` extension. Launch the app once. If Xcode reports a trust or signature error, follow its prompt and see [Troubleshooting](TROUBLESHOOTING.md).
-4. On the iPhone, go to **Settings → General → Keyboard → Keyboards → Add New Keyboard**. Select **AI翻译键盘**. To enable translation and shared settings, select it from the keyboard list and enable **Allow Full Access**. The app also has a settings shortcut under **设置中心 → 键盘启用与接收翻译**.
-5. In a blank Notes document, switch to **AI翻译键盘** via the globe key. Confirm that typing `nihao` in Chinese mode offers **你好**, and that English, number and symbol pages switch normally.
+1. 解锁 iPhone，连接 Mac，并按提示确认「信任此电脑」。在 Xcode 的 **Window → Devices and Simulators** 或 **Device Hub** 等待设备配对完成。
+2. 若 Xcode 要求启用「开发者模式」，打开 iPhone 的「设置 → 隐私与安全性 → 开发者模式」，启用后按提示重启，解锁后再次确认。首次配对开始前看不到此项目可能是正常情况。[Apple 开发者模式指南](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)
+3. 在 Xcode 将 Scheme 设为 **AIChatTranslator**，运行目标选自己的 iPhone，点击 **Run**（⌘R）。Xcode 会同时编译主 App 和嵌入的键盘扩展。安装后打开主 App 一次。
+4. 去 iPhone「设置 → 通用 → 键盘 → 键盘 → 添加新键盘」，选择「AI翻译键盘」。需要键盘翻译和共享设置时，点该键盘，打开「允许完全访问」。主 App「设置中心 → 键盘启用与接收翻译」也带系统设置快捷入口。
+5. 打开空白备忘录，长按地球键选择「AI翻译键盘」。中文状态输入 `nihao`，选择「你好」。再试中英文切换、数字页及符号页。
 
-## 5. Test outgoing and incoming translation
+## 5. 首次发送和接收翻译
 
-1. Open **设置中心 → AI 翻译 → 翻译引擎**. Choose **Apple 本地翻译** and prepare supported language packs through **本地语言管理**, or configure [OpenAI](OPENAI_SETUP.md) or [Gemini](GEMINI_SETUP.md) using your own account. Under **键盘 → 译文语言**, set a target such as English.
-2. Start with the app’s **发送翻译** tab. Enter `你好`, tap **翻译**, then check the preview and displayed engine.
-3. In Notes or a safe chat draft, switch to the keyboard, confirm any Pinyin candidate, and tap **发送翻译**. Check the result. If prompted to use a result, review it before accepting. Safe replacement is bound to the original field and caret. The translation buttons never submit the host app’s message.
-4. Copy a public test phrase such as `Good morning`. Open an editable field, switch to the keyboard and select **接收翻译**. Follow the paste prompt or tap **粘贴**, then **翻译** if requested. Check that the Chinese result appears and the host field stays intact.
+1. 在主 App「设置中心 → AI 翻译 → 翻译引擎」选择和配置所需服务。可以配置 [Apple 本地翻译](APPLE_TRANSLATION.md)、[Gemini AI](GEMINI_SETUP.md) 或 [OpenAI](OPENAI_SETUP.md)。
+2. 在「设置中心 → 发送语言与方向 → 译文语言」选英语等目标语言。先用主 App 的「发送翻译」页输入「你好」并点击「翻译」，确认结果和引擎名称。
+3. 在空白备忘录或安全测试草稿中切换到 AI 键盘，输入「你好」，选定拼音候选，点击「发送翻译」。若出现结果确认，先核对后再采用。原位替换要求输入框、原文及光标保持可确认。发送翻译和接收翻译按钮都不会自动提交聊天消息。
+4. 复制公开样本 `Good morning`。打开可编辑输入框，切换到 AI 键盘并点击「接收翻译」。按 iOS 提示允许粘贴，或使用右侧「粘贴」及「翻译」。确认收到中文译文，聊天输入框中的原内容保持不变。
 
-## Offline checks
+## 开发者离线验证
 
 ```sh
 swift test
@@ -65,4 +65,4 @@ xcodebuild -project AIChatTranslator.xcodeproj -scheme AIChatTranslator \
   -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
 ```
 
-These commands check the Swift core and unsigned iOS assembly. A signed iPhone build with the full entitlements requires your own identity and the Xcode Run steps above.
+这一组命令分别检查 Swift 核心逻辑及不带签名的 iOS 构建。完整真机安装依赖前面的个人 Team、权限和 Xcode Run 步骤。遇到问题先看[故障排查](TROUBLESHOOTING.md)。

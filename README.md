@@ -1,50 +1,61 @@
-# AI Translate Keyboard for iOS
+# AI 翻译键盘｜iPhone 中文 AI 翻译输入法
 
-A custom iPhone keyboard for typing and translating in the same text field. Type with Chinese Pinyin or English, switch to numbers, punctuation or emoji, and translate a draft before you send it. You can also translate text you copied from an incoming message.
+在聊天输入框直接用拼音或英文打字，发消息前翻成对方的语言；收到外语消息时，复制文字即可在键盘内查看中文译文。本项目开放源码，可用自己的 Apple Account 在 Mac 上编译并安装到 iPhone。
 
-[简体中文](README.zh-CN.md) · [Install from source](docs/INSTALLATION.md) · [OpenAI setup](docs/OPENAI_SETUP.md) · [Gemini setup](docs/GEMINI_SETUP.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)
+[从源码安装](docs/INSTALLATION.md) · [Apple 本地翻译](docs/APPLE_TRANSLATION.md) · [Gemini AI 配置](docs/GEMINI_SETUP.md) · [OpenAI 配置](docs/OPENAI_SETUP.md) · [English](README.en.md)
 
-![AI Translate Keyboard in a blank Notes document on an iPhone, showing the translation toolbar and alphabetic key grid](docs/images/keyboard-on-device.png)
+![在 iPhone 空白备忘录中拍摄的 AI 翻译键盘，包含翻译工具栏和字母键盘](docs/images/keyboard-on-device.png)
 
-**Current source version** 0.8.4 (Build 112). Choose Apple local translation, Gemini AI, or OpenAI. The two cloud engines use your own API keys and fixed models. See the [changelog](CHANGELOG.md).
+上图为 Build 107 的真机键盘。当前源码版本为 **0.8.4（Build 112）**。[更新记录](CHANGELOG.md)
 
-The screenshot shows the keyboard running Build 107. The email-domain suggestion ribbon introduced in Build 108 appears after you type an address name followed by `@`.
+## 打字和翻译
 
-## What you can do
+- **中文拼音、英文和 Emoji**。支持拼音候选、词频学习和英文联想，可切换数字、符号和 Emoji。输入邮箱用户名和 `@` 后，候选栏会提示常用邮箱域名。
+- **发送翻译**。输入原文后点「发送翻译」，将草稿译成设置中的目标语言。键盘能确认输入框、原文和光标时才会就地替换，消息由你在聊天 App 里发送。
+- **接收翻译**。复制外语消息，点「接收翻译」，按提示粘贴并查看中文译文。接收译文显示在键盘内。
 
-- Type Chinese with local Pinyin and choose candidates, or switch to English with one-shot and locked Shift states.
-- Use number, symbol and emoji pages. Common email domains appear in the existing candidate ribbon when the caret is immediately after a valid local part and `@`.
-- Translate an outgoing draft to a selected language. Inline replacement requires confirmation of the text and insertion point. The app preserves the draft when it cannot safely replace it.
-- Use the keyboard’s **接收翻译** (Receive translation) for text you explicitly copy, with automatic source-language detection and Chinese output. The host app still controls sending.
+## 选择翻译引擎
 
-## Requirements
-
-- A Mac that can run Xcode 26.3, or a newer version that supports the selected iPhone and SDK.
-- An iPhone running iOS 17 or later for the host app and basic keyboard. Apple’s local translation path and language management require iOS 26 or later and installed language packs.
-- Your own Apple Account and a signing team for deployment to your iPhone. Apple currently lists App Groups and Keychain Sharing for registered free developer accounts. A free Personal Team’s provisioning profiles expire after seven days. The setup guide explains the capability and device checks. [Apple account overview](https://developer.apple.com/help/account/basics/about-your-developer-account/) · [iOS capabilities](https://developer.apple.com/help/account/reference/supported-capabilities-ios/)
-
-## Quick start
-
-1. Open `AIChatTranslator.xcodeproj` in Xcode.
-2. Set your own bundle and App Group identifiers, then select the same signing team for `AIChatTranslator` and `AITranslateKeyboard`. Verify both targets have the same App Group and the expected shared Keychain group.
-3. Pair and unlock your iPhone, enable Developer Mode if prompted, and run the `AIChatTranslator` scheme on it from Xcode.
-4. On the iPhone, go to **Settings → General → Keyboard → Keyboards → Add New Keyboard** and add **AI翻译键盘**. Use the globe key to switch to it in Notes. Enable **Allow Full Access** for keyboard translation and its shared settings. Basic local typing can be checked without it.
-5. In the app, open **设置中心** (Settings) and select a provider. Use your own credentials or choose Apple local translation on an eligible iPhone. See the [step-by-step installation guide](docs/INSTALLATION.md) for exact labels and checks.
-
-## Translation engines
-
-| Engine | Setup | Cost and privacy |
+| 引擎 | 使用条件 | 模型或处理方式 |
 | --- | --- | --- |
-| Apple local translation | Prepare the required language packs in **本地语言管理** on iOS 26 or later | The translation runs on the device. Language-pack downloads may need internet access. |
-| OpenAI | In **设置中心**, save a key from your own OpenAI project and grant keyboard access separately. Uses **GPT-6 Luna** | Explicit translations use the Responses API. Usage is billed or limited independently of ChatGPT subscriptions. |
-| Gemini AI | Save your own Google AI Studio key and authorize the keyboard. Uses **Gemini 3.5 Flash-Lite** | Explicit translations use Google Gemini Developer API. Google applies your project’s quota, region eligibility and billing plan. |
+| Apple 本地翻译 | iOS 26 或以上，已安装系统支持的语言包 | 翻译在 iPhone 上完成，无需 API Key |
+| Gemini AI | 自己的 Google AI Studio API Key；在键盘使用时另行授权 | 固定 Gemini 3.5 Flash-Lite，直连 Google Gemini Developer API |
+| OpenAI | 自己的 OpenAI API 项目 Key；在键盘使用时另行授权 | 固定 GPT-6 Luna，直连 OpenAI Responses API |
 
-The project ships without credentials. Each cloud translation waits for the complete response from the selected API before displaying the result. The keyboard does not switch to another cloud provider on failure. [OpenAI pricing](https://openai.com/api/pricing/) · [Gemini Developer API pricing](https://ai.google.dev/gemini-api/docs/pricing)
+在主 App「设置中心 → AI 翻译 → 翻译引擎」切换。云端引擎收到并校验完整译文后才显示结果。
 
-## Privacy and common problems
+## 从 GitHub 安装到 iPhone
 
-Pinyin input and candidate learning remain on the device. Clipboard reads occur through an explicit paste or receive action and may show an iOS permission prompt. Cloud providers get the text you submit for translation. Use a non-sensitive test sentence first. [Security and data handling](SECURITY.md)
+主 App 和基础键盘支持 **iOS 17 或以上**。编译需要能运行 **Xcode 26.3** 或兼容更新版本的 Mac。
 
-- If signing fails, check both targets’ Team, bundle IDs and shared entitlements. A Personal Team install may need to be signed and run again after its profile expires.
-- If the keyboard is absent, launch the app once, add the keyboard in iOS Settings, and test in a normal Notes field.
-- If a translation fails, confirm the selected provider is configured and allowed for the keyboard. Keep app, extension and server error information separate when diagnosing it. [Troubleshooting](docs/TROUBLESHOOTING.md)
+1. 克隆或下载源码，用 Xcode 打开 `AIChatTranslator.xcodeproj`。
+2. 使用自己的 Apple Account 登录 Xcode，设置唯一的 Bundle ID 和 App Group，给主 App 与键盘扩展选择同一个签名团队。
+3. 连接并解锁 iPhone，按提示启用「开发者模式」，在 Xcode 选择 `AIChatTranslator` 运行。
+4. 在 iPhone「设置 → 通用 → 键盘 → 键盘 → 添加新键盘」添加「AI翻译键盘」，用地球键切换。使用键盘翻译或共享设置时，开启「允许完全访问」。
+
+完整的签名、添加键盘和首次翻译步骤见[中文安装手册](docs/INSTALLATION.md)。
+
+### 免费 Apple Account 的限制
+
+免费 Personal Team 可用于个人真机安装。开发描述文件签发七天后到期，届时用同一个签名团队和 Bundle ID 在 Xcode 重新签名运行。Apple 另有设备和 App ID 数量限制。首次安装仍需核对主 App 与扩展的 App Groups 和 Keychain Sharing。[Apple 开发者账户说明](https://developer.apple.com/help/account/basics/about-your-developer-account/) · [iOS 能力列表](https://developer.apple.com/help/account/reference/supported-capabilities-ios/)
+
+## 配置自己的 API Key
+
+使用云端引擎时，在主 App 选择对应引擎，把本人账户创建的 Key 保存到钥匙串，再单独开启该引擎的键盘授权。应用源码不附带凭据。可先用「你好」在主 App 和空白备忘录分别试一次。[Gemini AI 配置](docs/GEMINI_SETUP.md) · [OpenAI 配置](docs/OPENAI_SETUP.md)
+
+API 配额、可用地区和费用由对应项目决定。OpenAI API 与 ChatGPT 订阅独立计费。使用前请核对自己的项目额度。[Gemini API 价格](https://ai.google.dev/gemini-api/docs/pricing) · [OpenAI API 价格](https://openai.com/api/pricing/)
+
+## 常见问题
+
+- **找不到键盘**。先打开主 App 一次，再到系统设置添加，用空白备忘录测试。
+- **主 App 能翻译，键盘提示未授权**。核对 iOS 的「允许完全访问」和所选引擎的键盘授权；自行编译时也检查两个目标的共享权限。
+- **原文没有被替换**。移动光标、改写原文或切换输入框后，需要重新确认当前草稿。无法确认时键盘会保留原文。
+- **签名突然失效**。核对描述文件是否到期，再用原 Team 和 Bundle ID 从 Xcode 运行。
+
+更多签名、粘贴和 API 错误说明见[故障排查](docs/TROUBLESHOOTING.md)。
+
+## 隐私和开源许可
+
+拼音、候选学习和邮箱联想在本机处理。键盘在你主动粘贴或接收时读取剪贴板；云端翻译会向所选服务发送你明确提交的文字。[安全与隐私](SECURITY.md)
+
+项目原创代码采用 MIT 许可证。词库及第三方资源保留各自的署名与许可。[MIT 许可证原文](LICENSE) · [第三方依赖与许可说明](THIRD_PARTY_NOTICES.md)

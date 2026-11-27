@@ -1,25 +1,31 @@
-# Troubleshooting
+# 故障排查
 
-[Installation](INSTALLATION.md) · [OpenAI](OPENAI_SETUP.md) · [Gemini](GEMINI_SETUP.md) · [Security](../SECURITY.md)
+[安装手册](INSTALLATION.md) · [Apple 本地翻译](APPLE_TRANSLATION.md) · [Gemini AI](GEMINI_SETUP.md) · [OpenAI](OPENAI_SETUP.md) · [English](TROUBLESHOOTING.en.md)
 
-Use a blank Notes document and a short public phrase while troubleshooting. Verify local typing first, then the selected provider in the host app, then the same provider from the keyboard.
+先在空白备忘录检查基础打字，再用公开短句分别测试主 App 和键盘的同一翻译引擎。这样可以定位是签名、键盘授权，还是服务请求问题。
 
-| Symptom | What to do |
+## 签名和键盘
+
+| 现象 | 排查方式 |
 | --- | --- |
-| Xcode says a bundle ID is already taken | Set a unique `AICT_APP_BUNDLE_ID` for your team in the project’s Debug and Release Build Settings. Verify the main app resolves to that ID and the keyboard to the same ID plus `.keyboard`. |
-| Xcode cannot create a profile or says an entitlement is missing | Sign in with your Apple Account, select the same Team in both targets, turn on Automatic Signing and register the actual App Group. Check each target’s profile covers its bundle ID and entitlements. See [Signing and capabilities](INSTALLATION.md#3-verify-app-groups-and-keychain-sharing). |
-| The app was previously working and now fails to open | Check profile expiry. Personal Team profiles are valid for seven days after issuance. Connect the iPhone and run the same scheme with the same signing team and IDs to renew it. |
-| The device does not appear in Xcode | Unlock the iPhone, check the data cable, accept Trust, and inspect **Window → Devices and Simulators** or **Device Hub**. Enable Developer Mode and restart if requested. Make sure Xcode supports the iPhone’s iOS version. |
-| The custom keyboard is missing | Launch the app, then add **AI翻译键盘** under **Settings → General → Keyboard → Keyboards**. Switch using the globe key in a Notes field. iOS uses its own keyboard for secure fields and some special input types. Host apps can also disallow third-party keyboards. |
-| Typing works but keyboard translation or Paste is disabled | Open the keyboard’s iPhone settings and enable **Allow Full Access**. Select a configured provider in the app. For cloud translation also turn on the selected engine’s key-sharing switch. Clipboard access can show an additional iOS prompt. |
-| App and keyboard disagree on selected provider or language | Confirm the same App Group in both signatures and the same project-level `AICT_APP_GROUP_ID`. Check for a stale Team or bundle override. Keep the two targets installed together. |
-| An OpenAI test works in the app but the keyboard cannot read its key | Turn on **允许 AI翻译键盘使用此 Key** again after replacing a key. Verify that both targets’ signed Keychain Sharing entitlements contain the same prefixed shared group. For an older App ID whose App Identifier Prefix differs from the Team ID, verify `AICT_KEYCHAIN_PREFIX` has the actual common prefix followed by a period. |
-| Pinyin appears as Latin letters or lacks a candidate | Switch to Chinese mode and check that Chinese Shift is off. Confirm an active candidate before opening translation, or use the displayed raw spelling action if you intend to insert Latin text. The feature requires the bundled Pinyin resources. |
-| Email suggestions do not show | In a text field with a stable caret, try `a@`. A lone `@`, an already completed domain, a selection or unconfirmed Pinyin does not qualify. Switch away from a number or symbol overlay only if needed to put the caret back in the same field. |
-| Sending translation keeps the original text | The keyboard could not confirm the replacement range or cursor, or the host changed during the request. Verify the original input field and end the existing selection or composition if needed. When offered, translate the visible text or copy the retained translation and paste it yourself. The source remains intact. |
-| Receive translation cannot read the clipboard | Copy plain text, open **接收翻译**, and tap **粘贴** or grant the iOS paste prompt. Confirm that the original is present before tapping **翻译**. |
-| Direct Gemini works in the app but fails from the keyboard | Confirm **允许键盘使用 Gemini Key**, iOS Full Access, and matching Keychain Sharing entitlements for both targets. See [Direct Gemini setup](GEMINI_SETUP.md). |
-| Cloud requests fail with 401, 403, 429 or time out | Check provider credentials, project access, model, billing and network separately. A 429 can reflect a rate limit or a quota. Timeouts can be due to the network or service. Preserve the draft and try one public phrase after resolving the issue. |
-| Apple local translation is unavailable | This path needs iOS 26 or later and an installed compatible language pair. Open **设置中心 → 本地语言管理**, select the language packs and wait for them to finish installing before trying again. |
+| Bundle ID 被占用 | 修改工程的 `AICT_APP_BUNDLE_ID`，核对键盘扩展为同一 ID 加 `.keyboard`，Debug 和 Release 使用相同配置。 |
+| 签名缺少权限 | 两个目标使用同一 Team、自动签名及同一个 App Group。核对 Keychain Sharing。旧 App ID 如使用不同于 Team ID 的前缀，在 `AICT_KEYCHAIN_PREFIX` 中填写真实前缀，末尾保留句点。 |
+| 安装后过几天打不开 | 检查个人团队描述文件是否到期。保持同一 Team 和 Bundle ID，通过 Xcode 重新运行。 |
+| Xcode 找不到 iPhone | 解锁手机、确认配对和信任、检查开发者模式，以及 Xcode 是否支持设备系统版本。 |
+| 找不到自定义键盘 | 打开主 App 一次，在系统键盘设置添加「AI翻译键盘」，用地球键切换。用备忘录排除密码框或宿主 App 禁用第三方键盘的情况。 |
+| 无法使用键盘翻译或粘贴 | 确认系统设置中的「允许完全访问」，按需允许 iOS 粘贴提示，并核对当前云端引擎的独立键盘授权。 |
+| 主 App 和键盘显示不同设置 | 核对两个目标使用相同的 App Group 与签名团队。主 App 能访问 Key、键盘不能时，检查 Keychain 共享组和对应引擎的授权开关。 |
 
-When reporting a bug, include the build, iOS and Xcode versions, the selected provider and model, the exact error code and whether it occurs in the host app, keyboard or both. Use only public sample text. Strip credentials, project identifiers, device IDs and chats from logs or screenshots before sharing them.
+## 打字和翻译
+
+| 现象 | 排查方式 |
+| --- | --- |
+| 键盘没有中文候选 | 切到中文模式，关闭 Shift 并试输 `nihao`。翻译前先确认已选字。自行构建时保持所附词库资源。 |
+| 邮箱候选没出现 | 用 `a@` 测试，保留同一输入框和光标位置。单独的 `@`、已补全的地址、选区或未确认的拼音不触发该候选。 |
+| 发送翻译后原文仍在 | 回到原输入框，核对原文、光标和选区。键盘无法安全替换时会保留原文；如果显示了可复制的译文，可以手动使用。 |
+| 接收翻译读不到文字 | 先复制纯文本，打开「接收翻译」，点「粘贴」或允许 iOS 弹窗。确认原文出现后按提示翻译。 |
+| Apple 本地翻译提示资源不可用 | 核对系统为 iOS 26 或以上，所需语言在「本地语言管理」中显示「已就绪」。用主 App 验证同一语言组合。 |
+| 云端请求返回 401、403 或 404 | 核对 Key 是否完整、项目和地区是否有权限，以及项目能否使用该引擎的固定模型。 |
+| 云端请求返回 429 或超时 | 核对额度、速率限制、计费及网络。先解决具体原因，再用公开短句手动重试。 |
+
+报告问题时请注明 Build、iOS 和 Xcode 版本、实际引擎、错误码及发生位置。复现使用公开短句，分享截图和诊断前移除凭据、设备标识和私人聊天文字。

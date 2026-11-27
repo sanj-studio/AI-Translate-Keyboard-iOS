@@ -1,23 +1,19 @@
-# Third-party notices
+# 第三方依赖与许可
 
-The project’s MIT license applies to its original source. The material listed below retains its upstream license. Keep these notices and the accompanying license texts when redistributing the resources.
+项目原创源码采用 [MIT 许可证](LICENSE)。以下第三方代码和数据各自沿用其上游许可。重新分发时请随附相应的署名、许可与声明。
 
-## Android Open Source Project PinyinIME
+## Android 开放源代码项目 PinyinIME
 
-Copyright (c) 2009, The Android Open Source Project. The C++ decoder and `dict_pinyin.dat` in `ThirdParty/PinyinDecoder` come from [AOSP PinyinIME at revision `49aebad`](https://android.googlesource.com/platform/packages/inputmethods/PinyinIME/+/49aebad1c1cfbbcaa9288ffed5161e79e57c3679/). They are available under Apache License 2.0. The binary dictionary is unchanged. The decoder was adapted for Swift and Apple platforms. [Porting notes](ThirdParty/PinyinDecoder/PORTING.md) and [per-file provenance](ThirdParty/PinyinDecoder/UPSTREAM.json) identify the changes. The [upstream notice and license](ThirdParty/PinyinDecoder/NOTICE) and [bundle notice](ThirdParty/PinyinDecoder/Resources/PinyinDecoder-NOTICE.txt) accompany the code and dictionary.
+C++ 拼音解码器及 `dict_pinyin.dat` 来自 [AOSP PinyinIME 修订版 `49aebad`](https://android.googlesource.com/platform/packages/inputmethods/PinyinIME/+/49aebad1c1cfbbcaa9288ffed5161e79e57c3679/)，归 Android Open Source Project 版权所有（2009），采用 Apache License 2.0。保留了原始二进制词典，解码器适配了 Swift 和 Apple 平台。详见[移植说明](ThirdParty/PinyinDecoder/PORTING.md)、[逐文件来源](ThirdParty/PinyinDecoder/UPSTREAM.json)、[上游声明与许可](ThirdParty/PinyinDecoder/NOTICE)和[资源声明](ThirdParty/PinyinDecoder/Resources/PinyinDecoder-NOTICE.txt)。
 
-## Wanxiang Pinyin dictionaries
+## 万象拼音词库
 
-Lexical data by amzxyz and the Wanxiang contributors, from [Wanxiang Pinyin v18.0.16, revision `7ab73ee`](https://github.com/amzxyz/rime-wanxiang/releases/tag/v18.0.16), and the [Wanxiang data project](https://github.com/amzxyz/rime-wanxiang-data). The bundled SQLite index adapts the `jichu`, `diming`, `mingren`, `renming`, and `en` dictionaries under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The index filters Chinese entries, removes tone marks, adds syllable-boundary indexes, normalizes English words to lowercase, and merges duplicates by upstream weight. See the [attribution and license text](ThirdParty/Wanxiang/Resources/Wanxiang-LICENSE.txt).
+词汇数据来自 amzxyz 和万象拼音贡献者发布的[万象拼音 v18.0.16（`7ab73ee`）](https://github.com/amzxyz/rime-wanxiang/releases/tag/v18.0.16)及[万象数据项目](https://github.com/amzxyz/rime-wanxiang-data)。随附的 SQLite 索引由 `jichu`、`diming`、`mingren`、`renming` 和 `en` 词库改编，采用 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)。构建过程筛选中文条目、去除声调、添加音节边界、将英文归为小写，并按上游权重去重。[署名与许可文本](ThirdParty/Wanxiang/Resources/Wanxiang-LICENSE.txt)
 
-## Tatoeba English next-word statistics
+## Tatoeba 英文联想数据
 
-Data derived from the [Tatoeba Corpus](https://tatoeba.org/en/downloads) by Tatoeba contributors. The English corpus export is available under [CC BY 2.0 France](https://creativecommons.org/licenses/by/2.0/fr/), with an additional [CC0 1.0 subset](https://creativecommons.org/publicdomain/zero/1.0/). The November 8, 2026 exports were filtered, lowercased, and deduplicated to make a ranked index of word sequences and counts. The bundle contains aggregate statistics and omits source sentence records, contributor identifiers, and audio. Retain the [bundle notice and source links](ThirdParty/Tatoeba/Resources/Tatoeba-NOTICE.txt). Tatoeba’s [attribution FAQ](https://en.wiki.tatoeba.org/articles/show/faq) describes its requested credit.
+统计数据来自 Tatoeba 贡献者的 [Tatoeba 语料](https://tatoeba.org/en/downloads)，使用 [CC BY 2.0 France](https://creativecommons.org/licenses/by/2.0/fr/)及其 [CC0 1.0 子集](https://creativecommons.org/publicdomain/zero/1.0/)。2026 年 11 月 8 日导出的英文语料经过筛选、归一为小写和去重，生成词序与频次索引。随附数据仅包含汇总统计，不含原始句子、贡献者标识或音频。[数据声明和来源](ThirdParty/Tatoeba/Resources/Tatoeba-NOTICE.txt) · [上游署名要求](https://en.wiki.tatoeba.org/articles/show/faq)
 
-## System resources
+## 系统资源和项目素材
 
-The keyboard uses Unicode characters, Apple system fonts, and SF Symbols supplied by iOS. The source archive does not include Apple font files, separate SF Symbols assets, or Apple emoji artwork. Apple Translation and Keychain are system frameworks subject to Apple’s platform terms.
-
-The app icon in this source release is original project artwork drawn by
-[`Scripts/generate_public_icon.swift`](Scripts/generate_public_icon.swift).
-The device screenshot in the README depicts this project's keyboard.
+键盘使用 iOS 提供的系统字体、Emoji 和 SF Symbols。源码不包含系统字体文件、SF Symbols 独立资源或 Apple Emoji 图稿。Apple Translation 和 Keychain 适用 Apple 平台条款。应用图标为[项目自绘素材](Scripts/generate_public_icon.swift)，首页截图为本项目键盘的真机画面。
