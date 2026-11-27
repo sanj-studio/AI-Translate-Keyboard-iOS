@@ -10,7 +10,7 @@ The app and keyboard have Chinese UI labels. This guide shows the labels to look
 2. Open Terminal, select your development folder, and clone the repository.
 
    ```sh
-   git clone https://github.com/sanj-labs/AI-Translate-Keyboard-iOS.git
+   git clone https://github.com/sanj-studio/AI-Translate-Keyboard-iOS.git
    cd AI-Translate-Keyboard-iOS
    open AIChatTranslator.xcodeproj
    ```

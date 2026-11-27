@@ -10,7 +10,7 @@
 2. 在终端进入你用于开发的目录，执行以下命令。
 
    ```sh
-   git clone https://github.com/sanj-labs/AI-Translate-Keyboard-iOS.git
+   git clone https://github.com/sanj-studio/AI-Translate-Keyboard-iOS.git
    cd AI-Translate-Keyboard-iOS
    open AIChatTranslator.xcodeproj
    ```
