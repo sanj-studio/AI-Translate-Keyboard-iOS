@@ -37,9 +37,13 @@ The screenshot shows the keyboard running Build 107. The email-domain suggestion
 | --- | --- | --- |
 | Apple local translation | Prepare the required language packs in **本地语言管理** on iOS 26 or later | The translation runs on the device. Language-pack downloads may need internet access. |
 | OpenAI | In **设置中心**, save a key from your own OpenAI project and grant keyboard access separately. Uses **GPT-6 Luna** | Explicit translations use the Responses API. Usage is billed or limited independently of ChatGPT subscriptions. |
-| Gemini AI | Save your own Google AI Studio key and authorize the keyboard. Uses **Gemini 3.5 Flash-Lite** | Explicit translations use Google Gemini Developer API. Google applies your project’s quota, region eligibility and billing plan. |
+| Gemini AI | Save your own Google AI Studio key and authorize the keyboard. Uses **Gemini 3.5 Flash-Lite** | Eligible projects can try Gemini Developer API with free input and output within quota. |
 
 The project ships without credentials. Each cloud translation waits for the complete response from the selected API before displaying the result. The keyboard does not switch to another cloud provider on failure. [OpenAI pricing](https://openai.com/api/pricing/) · [Gemini Developer API pricing](https://ai.google.dev/gemini-api/docs/pricing)
+
+## Try Gemini with the Free Tier
+
+Google lists **Gemini 3.5 Flash-Lite** text input and output as free within the Free Tier quota. Eligible users can create a key in Google AI Studio and try the app without prepaying. Request and token limits depend on Google’s current policy, region, model and project. The Free Tier does not grant a fixed $10 each month. Paid projects can incur usage charges. Free-tier submissions may be used for product improvement and reviewed, subject to Google’s data terms. Use public text for the first test. OpenAI API billing is separate from ChatGPT subscriptions. [Gemini model pricing](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.5-flash-lite) · [Free Tier setup](docs/GEMINI_SETUP.en.md#use-the-gemini-api-for-free) · [Google data terms](https://ai.google.dev/gemini-api/terms#data-use-unpaid)
 
 ## Privacy and common problems
 

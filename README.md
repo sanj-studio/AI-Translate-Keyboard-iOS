@@ -41,9 +41,14 @@
 
 ## 配置自己的 API Key
 
+**Gemini AI 支持免费 API 额度。** Google 当前将本项目固定使用的 **Gemini 3.5 Flash-Lite** 列入免费层，额度内文本输入和输出均免费。符合地区和项目资格的用户可在 Google AI Studio 免费创建自己的 Key，零预充值即可试用。[Gemini 官方价格](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.5-flash-lite) · [免费层设置步骤](docs/GEMINI_SETUP.md#免费使用-gemini-api)
+
+- 免费层有请求次数和 Token 限制，使用资格和额度取决于 Google 当时的政策、地区、模型和项目。在 AI Studio 查看你的实际额度。免费层不提供每月固定 10 美元的抵扣金。项目启用付费层后，可能按实际 API 用量扣费。[项目速率限制](https://aistudio.google.com/rate-limit) · [Gemini 计费](https://ai.google.dev/gemini-api/docs/billing)
+- 免费和付费服务的数据使用条款有差别。免费层的输入与输出可能用于改进 Google 产品，并可能接受人工审查。首次测试请用公开短句，避免提交私人聊天或敏感信息。[Google 数据使用条款](https://ai.google.dev/gemini-api/terms#data-use-unpaid)
+
 使用云端引擎时，在主 App 选择对应引擎，把本人账户创建的 Key 保存到钥匙串，再单独开启该引擎的键盘授权。应用源码不附带凭据。可先用「你好」在主 App 和空白备忘录分别试一次。[Gemini AI 配置](docs/GEMINI_SETUP.md) · [OpenAI 配置](docs/OPENAI_SETUP.md)
 
-API 配额、可用地区和费用由对应项目决定。OpenAI API 与 ChatGPT 订阅独立计费。使用前请核对自己的项目额度。[Gemini API 价格](https://ai.google.dev/gemini-api/docs/pricing) · [OpenAI API 价格](https://openai.com/api/pricing/)
+OpenAI API 与 ChatGPT 订阅独立计费。使用前请核对自己的 OpenAI 项目额度。[OpenAI API 价格](https://openai.com/api/pricing/)
 
 ## 常见问题
 
