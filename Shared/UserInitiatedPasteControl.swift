@@ -65,10 +65,17 @@ import SwiftUI
     }
 
     private func pasteButton(scope: UUID, epoch: UUID) -> some View {
-        PasteButton(payloadType: String.self, onPaste: Self.systemCallback(
+        PasteButton(payloadType: ExplicitRecentPaste.self, onPaste: Self.systemItemCallback(
             receiver: receiver, presentationID: scope, epoch: epoch, onDelivery: onDelivery))
             .labelStyle(.titleAndIcon)
             .id(scope.uuidString + epoch.uuidString)
+    }
+
+    nonisolated private static func systemItemCallback(receiver: Receiver, presentationID: UUID, epoch: UUID,
+                                                       onDelivery: Delivery?) -> @Sendable ([ExplicitRecentPaste]) -> Void {
+        let receive = systemCallback(receiver: receiver, presentationID: presentationID, epoch: epoch,
+                                     onDelivery: onDelivery)
+        return { items in receive(items.map(\.text)) }
     }
 
     // SwiftUI on iOS 18 can invoke onPaste away from the main actor. Build the
@@ -103,7 +110,7 @@ import SwiftUI
                                onDelivery: Delivery? = nil) {
             guard presentationID == id, let model, model.active,
                   model.nativePasteEpoch == epoch else { return }
-            // Apple has already decoded String through its native PasteButton.
+            // The native PasteButton has already decoded text or a web URL.
             // No item-provider API or raw pasteboard access occurs in the App.
             diagnostics.record(phase: .callback, control: nil)
             if let onDelivery {
@@ -111,7 +118,8 @@ import SwiftUI
                 guard UserInitiatedPasteControl.allowsReceivePayload(
                     numberOfItems: pasteboard.numberOfItems,
                     hasStrings: pasteboard.hasStrings,
-                    hasImages: pasteboard.hasImages
+                    hasImages: pasteboard.hasImages,
+                    hasWebLink: pasteboard.hasURLs && strings.count == 1 && ExplicitRecentPaste.isWebLink(strings[0])
                 ) else {
                     diagnostics.record(phase: .failed, control: nil)
                     model.notice = "复制内容包含图片或不是单一文本，未翻译。可重新复制纯文字后点粘贴。"
@@ -132,8 +140,8 @@ import SwiftUI
     }
 
     nonisolated static func allowsReceivePayload(numberOfItems: Int, hasStrings: Bool,
-                                                  hasImages: Bool) -> Bool {
-        numberOfItems == 1 && hasStrings && !hasImages
+                                                  hasImages: Bool, hasWebLink: Bool = false) -> Bool {
+        numberOfItems == 1 && ((hasStrings && !hasImages) || hasWebLink)
     }
 }
 

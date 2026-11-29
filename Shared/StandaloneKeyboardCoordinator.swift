@@ -99,6 +99,21 @@ enum KeyboardReturnAction: Equatable {
             (lifecycle.activeDocumentID == nil || hostDocumentID != lifecycle.activeDocumentID)
     }
     private var hasComposition: Bool { !(state == .hostEditing ? hostComposition : draft.composition).isEmpty }
+
+    private func compositionScope(at point: KeyboardInsertionPoint?) -> KeyboardToolbarPasteTrace.CompositionScope {
+        guard hasComposition || nativeHostMark != nil else { return .none }
+        guard state == .hostEditing else { return .currentOrUnverified }
+        guard unboundCompositionPoint == nil, let documentID = point?.snapshot.documentID,
+              documentID == lifecycle.activeDocumentID else { return .currentOrUnverified }
+        if !hostComposition.isEmpty {
+            guard let owner = hostDocumentID, owner != documentID else { return .currentOrUnverified }
+        }
+        if let mark = nativeHostMark {
+            guard let owner = mark.base.snapshot.documentID, owner != documentID else { return .currentOrUnverified }
+        }
+        return .otherDocument
+    }
+
     var compositionText: String { state == .hostEditing ? (foreignHostComposition ? "" : hostComposition) : draft.composition }
     var longSpellingNotice: String? {
         guard compositionText.utf8.count > LocalPinyinEngine.maximumCompositionBytes else { return nil }
@@ -381,7 +396,8 @@ enum KeyboardReturnAction: Equatable {
     var canTranslate: Bool {
         if recentMode { return recent.canTranslate }
         if state == .hostEditing {
-            return canEdit && !inlineWorking && !hasComposition && nativeHostMark == nil && hostHasText
+            return canEdit && !inlineWorking && hostHasText &&
+                compositionScope(at: try? currentPoint()) != .currentOrUnverified
         }
         return state == .aiComposing && !draftConflict && !draft.hasUnconfirmedComposition && !draft.hasUnverifiedInsertion &&
         !draft.committedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -767,7 +783,7 @@ enum KeyboardReturnAction: Equatable {
         retainedInlineTranslation = nil
         inlineSendNotice = nil
         let point = try? currentPoint()
-        let issue = toolbarPastePreflight()
+        let issue = toolbarPastePreflight(at: point)
         let paste = ToolbarPaste(clickedAt: clickedAt, started: started, initial: point, atClick: toolbarPasteSample(at: point),
                                 clipboardVersion: issue == nil ? pasteboardChangeCount() : nil,
                                 draftRevision: draft.revision, mode: state)
@@ -790,12 +806,12 @@ enum KeyboardReturnAction: Equatable {
         }
     }
 
-    private func toolbarPastePreflight() -> KeyboardToolbarPasteTrace.Outcome? {
+    private func toolbarPastePreflight(at point: KeyboardInsertionPoint?) -> KeyboardToolbarPasteTrace.Outcome? {
         guard toolbarPasteActive else { return .inactive }
         guard !recentMode, !draftConflict, !draft.hasUnverifiedInsertion, hostPendingInput == nil,
               state == .aiComposing || state == .hostEditing,
               !inlineWorking, !quickReceivePresented, !languagePicker else { return .blockedEditingState }
-        guard !hasComposition, nativeHostMark == nil else { return .composing }
+        guard compositionScope(at: point) != .currentOrUnverified else { return .composing }
         return fullAccessProvider() ? nil : .fullAccessRequired
     }
 
@@ -817,10 +833,10 @@ enum KeyboardReturnAction: Equatable {
         guard paste.started.duration(to: .now) <= Self.toolbarPasteRecoveryWindow else {
             finishToolbarPaste(id, .recheckExpired); return
         }
-        if let issue = toolbarPastePreflight() { finishToolbarPaste(id, issue); return }
+        let current = try? currentPoint()
+        if let issue = toolbarPastePreflight(at: current) { finishToolbarPaste(id, issue); return }
         guard !paste.targetChanged else { finishToolbarPaste(id, .positionChanged); return }
         guard paste.clipboardVersion != nil else { finishToolbarPaste(id, .clipboardVersionUnavailable); return }
-        let current = try? currentPoint()
         // A transiently missing caret leaves this tap eligible for the first
         // valid host callback. The deadline never attempts an insertion.
         guard let current, pasteTargetIssue(current) == nil,
@@ -861,7 +877,7 @@ enum KeyboardReturnAction: Equatable {
 
     private func completeToolbarPaste(_ id: UUID, at point: KeyboardInsertionPoint) {
         guard let paste = pendingToolbarPaste, paste.id == id else { return }
-        if let issue = toolbarPastePreflight() { finishToolbarPaste(id, issue); return }
+        if let issue = toolbarPastePreflight(at: point) { finishToolbarPaste(id, issue); return }
         guard canEdit, lifecycle.activeDocumentID == point.snapshot.documentID else {
             finishToolbarPaste(id, .positionChanged); return
         }
@@ -877,9 +893,9 @@ enum KeyboardReturnAction: Equatable {
         guard paste.clipboardVersion == pasteboardChangeCount() else {
             finishToolbarPaste(id, .clipboardChanged, clipboardChanged: true); return
         }
-        guard toolbarPastePreflight() == nil, canEdit, paste.mode == state,
-              paste.draftRevision == draft.revision, stateVersion == hostChangeCount,
-              point == (try? currentPoint()) else { finishToolbarPaste(id, .positionChanged); return }
+        guard point == (try? currentPoint()), toolbarPastePreflight(at: point) == nil,
+              canEdit, paste.mode == state, paste.draftRevision == draft.revision,
+              stateVersion == hostChangeCount else { finishToolbarPaste(id, .positionChanged); return }
         guard let text, !text.isEmpty else { finishToolbarPaste(id, .clipboardUnavailable); return }
         guard text.utf8.count <= 64 * 1024, !text.contains("\0") else { finishToolbarPaste(id, .invalidText); return }
         // A newline-only insert can act as Return in some chat fields.
@@ -916,7 +932,8 @@ enum KeyboardReturnAction: Equatable {
     }
 
     private func toolbarPasteSample(at point: KeyboardInsertionPoint?) -> KeyboardToolbarPasteTrace.HostSample {
-        .init(active: toolbarPasteActive, version: hostChangeCount, point: point, bound: lifecycle.activeDocumentID)
+        .init(active: toolbarPasteActive, version: hostChangeCount, point: point,
+              bound: lifecycle.activeDocumentID, compositionScope: compositionScope(at: point))
     }
 
     private static func pasteMilliseconds(since started: ContinuousClock.Instant) -> Double {
@@ -1695,6 +1712,12 @@ enum KeyboardReturnAction: Equatable {
                                                     isExplicitToolbarPaste: Bool = false) throws -> Bool {
         guard state == .hostEditing else { throw TranslationFailure.unavailable("请先选择直接输入。") }
         semanticEmojiOffer = nil
+        // A paste targets the verified current editor. Keep another editor's
+        // unfinished spelling and mark attached to their original owner.
+        if isExplicitToolbarPaste, compositionScope(at: expectedPoint) == .otherDocument {
+            return try writeExplicitHostText(text, anchor: anchor, expectedPoint: expectedPoint,
+                                             isExplicitToolbarPaste: true)
+        }
         try clearHostMark()
         let confirmed = try writeExplicitHostText(text, anchor: anchor, expectedPoint: expectedPoint,
                                                    isExplicitToolbarPaste: isExplicitToolbarPaste)
@@ -1859,7 +1882,8 @@ enum KeyboardReturnAction: Equatable {
         guard unboundCompositionPoint == nil else {
             throw TranslationFailure.unavailable("输入框已重新建立，请重新输入未确认拼音。")
         }
-        hostDocumentID = documentID
+        let preservesOtherComposition = isExplicitToolbarPaste && compositionScope(at: before) == .otherDocument
+        if !preservesOtherComposition { hostDocumentID = documentID }
         if let anchor {
             let decision = anchor.decision(at: before)
             guard decision == .allowed else { throw TranslationFailure.unavailable(decision.reason ?? "光标需核对。") }
@@ -1908,8 +1932,10 @@ enum KeyboardReturnAction: Equatable {
                 let consumed = hostPendingInput; hostPendingInput = nil
                 do { try save() } catch { hostPendingInput = consumed; throw error }
                 lastHostWord = text
-                if hostComposition.isEmpty { hostAnchor = nil }
-                else { hostAnchor = try HostEditingAnchor(point: document.point); hostDocumentID = document.point.snapshot.documentID }
+                if !preservesOtherComposition {
+                    if hostComposition.isEmpty { hostAnchor = nil }
+                    else { hostAnchor = try HostEditingAnchor(point: document.point); hostDocumentID = document.point.snapshot.documentID }
+                }
                 notice = readback == .boundedTail
                     ? "粘贴已写入；受限回读仅确认末尾，不读取全文。"
                     : "已写入聊天框，可继续删除、移动光标或补充文字。"
@@ -2253,7 +2279,7 @@ enum KeyboardReturnAction: Equatable {
         guard canTranslate else {
             if !inlineWorking {
                 if state == .hostEditing {
-                    if hasComposition || nativeHostMark != nil { notice = "请先选词确认拼音，再发送翻译。" }
+                    if compositionScope(at: try? currentPoint()) == .currentOrUnverified { notice = "请先选词确认拼音，再发送翻译。" }
                     else if !canEdit { notice = "请先处理待写入内容，再发送翻译。" }
                     else { notice = proxy() == nil ? "当前输入框不可用。请重新聚焦输入框。" : "当前输入框为空。" }
                 } else { notice = "请先输入原文并确认拼音。" }
@@ -2347,7 +2373,7 @@ enum KeyboardReturnAction: Equatable {
             // notifications before probing. Never adopt a different snapshot.
             do { try await Task.sleep(for: .milliseconds(40)) } catch { return }
             guard let self, self.state == .hostEditing, self.canEdit,
-                  !self.hasComposition, self.nativeHostMark == nil else {
+                  self.compositionScope(at: try? self.currentPoint()) != .currentOrUnverified else {
                 self?.finishInlinePreparation()
                 return
             }
@@ -2356,8 +2382,8 @@ enum KeyboardReturnAction: Equatable {
             // Drain these before a model request is bound to hostChangeCount.
             do { try await Task.sleep(for: .milliseconds(40)) } catch { return }
             self.finishInlinePreparation()
-            guard self.state == .hostEditing, self.canEdit, !self.hasComposition,
-                  self.nativeHostMark == nil, let point = try? self.currentPoint() else { return }
+            guard self.state == .hostEditing, self.canEdit, let point = try? self.currentPoint(),
+                  self.compositionScope(at: point) != .currentOrUnverified else { return }
             guard target.matches(point) else {
                 self.reportInlinePreflight(HostReplacementError(reason: .cursorChanged), startedAt: startedAt)
                 return
@@ -2445,7 +2471,7 @@ enum KeyboardReturnAction: Equatable {
                 let current = try self.currentPoint()
                 let reason: HostReplacementReason? =
                     current.snapshot.documentID != target.point.snapshot.documentID ? .documentChanged :
-                    self.hasComposition || self.nativeHostMark != nil ? .compositionActive :
+                    self.compositionScope(at: current) == .currentOrUnverified ? .compositionActive :
                     !current.snapshot.source.utf8.elementsEqual(target.source.utf8) ? .sourceChanged :
                     self.inlineAnchor == nil || self.hostChangeCount != changeCount || !target.matches(current) ? .cursorChanged : nil
                 if let reason {
@@ -2580,9 +2606,11 @@ enum KeyboardReturnAction: Equatable {
             return false
         }
         let document = UIKitHostDocument(proxy)
-        guard state == .hostEditing, canEdit, !hasComposition, nativeHostMark == nil,
-              inlineAnchor != nil, changeCount == hostChangeCount, target.matches(document.point) else {
-            recordInlineRejection(hasComposition || nativeHostMark != nil ? .compositionActive : .cursorChanged)
+        let point = document.point
+        let compositionBlocked = compositionScope(at: point) == .currentOrUnverified
+        guard state == .hostEditing, canEdit, !compositionBlocked,
+              inlineAnchor != nil, changeCount == hostChangeCount, target.matches(point) else {
+            recordInlineRejection(compositionBlocked ? .compositionActive : .cursorChanged)
             return false
         }
         if let reason = target.writeRejection(translation) {

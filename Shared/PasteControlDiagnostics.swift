@@ -9,6 +9,10 @@ struct KeyboardToolbarPasteTrace: Codable, Sendable {
         case superseded, localWriteFailed, writeUnverified
     }
 
+    enum CompositionScope: String, Codable, Sendable {
+        case none, currentOrUnverified, otherDocument
+    }
+
     struct HostSample: Codable, Sendable {
         let extensionActive: Bool
         let stateVersion: UInt64
@@ -19,8 +23,10 @@ struct KeyboardToolbarPasteTrace: Codable, Sendable {
         let afterAvailable: Bool
         let caretConfirmed: Bool
         let hasSelection: Bool?
+        let compositionScope: CompositionScope?
 
-        init(active: Bool, version: UInt64, point: KeyboardInsertionPoint?, bound: UUID?) {
+        init(active: Bool, version: UInt64, point: KeyboardInsertionPoint?, bound: UUID?,
+             compositionScope: CompositionScope) {
             extensionActive = active
             stateVersion = version
             proxyAvailable = point != nil
@@ -30,6 +36,7 @@ struct KeyboardToolbarPasteTrace: Codable, Sendable {
             afterAvailable = point?.snapshot.after != nil
             caretConfirmed = point?.canInsertWithoutReplacingSelection == true
             hasSelection = documentIdentified ? point?.snapshot.hasSelection : nil
+            self.compositionScope = compositionScope
         }
     }
 

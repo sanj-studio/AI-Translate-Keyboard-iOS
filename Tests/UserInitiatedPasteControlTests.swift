@@ -1,4 +1,5 @@
 #if !SWIFT_PACKAGE && canImport(UIKit)
+import CoreTransferable
 import Foundation
 import UIKit
 import SwiftUI
@@ -14,6 +15,26 @@ import Testing
         let value = RecentReplyCoordinator(settings: { TranslationSettings() }, fullAccess: { false })
         value.activate()
         return value
+    }
+
+    @Test func nativeURLItemDecodesForReceiveWithoutOpeningTheLink() async throws {
+        let link = "https://example.com/reel/sample/?token=abc%2Bdef=="
+        let url = try #require(URL(string: link))
+        let provider = NSItemProvider(object: url as NSURL)
+        let item: ExplicitRecentPaste = try await withCheckedThrowingContinuation { continuation in
+            _ = provider.loadTransferable(type: ExplicitRecentPaste.self) { result in
+                continuation.resume(with: result)
+            }
+        }
+        #expect(item.text == link)
+        #expect(UserInitiatedPasteControl.allowsReceivePayload(
+            numberOfItems: 1, hasStrings: false, hasImages: true, hasWebLink: true))
+        #expect(!UserInitiatedPasteControl.allowsReceivePayload(
+            numberOfItems: 2, hasStrings: false, hasImages: false, hasWebLink: true))
+        let value = model(), receiver = UserInitiatedPasteControl.Receiver(model: value)
+        let scope = UUID(); receiver.present(scope)
+        receiver.receiveFromSystem([item.text], presentationID: scope, epoch: value.nativePasteEpoch)
+        #expect(value.sourceText == link && value.translatedText.isEmpty && value.requestID == nil)
     }
 
     @Test func noDecodedCallbackMeansNoTextReadOrTranslation() {

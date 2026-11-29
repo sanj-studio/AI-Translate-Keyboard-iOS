@@ -23,13 +23,7 @@ import SwiftUI
                   self.view.window != nil else { return nil }
             return self.textDocumentProxy
         }, fullAccess: { [weak self] in self?.hasFullAccess ?? false }, nativeHostComposition: true, readClipboardForExplicitEntry: {
-            let pasteboard = UIPasteboard.general
-            // Reject mixed image+text and image-only clipboards before asking
-            // iOS for any payload. The subsequent String read remains subject
-            // to the system's paste consent and permission behavior.
-            guard pasteboard.numberOfItems == 1, pasteboard.hasStrings,
-                  !pasteboard.hasImages else { return nil }
-            return pasteboard.string
+            ExplicitRecentPaste.read(from: .general)
         }, pasteboardChangeCount: { UIPasteboard.general.changeCount })
         NotificationCenter.default.addObserver(self, selector: #selector(hostDidEnterBackground),
                                               name: .NSExtensionHostDidEnterBackground, object: nil)

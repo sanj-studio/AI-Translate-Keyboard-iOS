@@ -768,6 +768,67 @@ import UIKit
         #expect(traces.map(\.outcome) == [.documentUnavailable, .composing, .inserted])
     }
 
+    @Test func pasteInAnotherDocumentPreservesTheOriginalPinyinAndUnblocksSend() throws {
+        try Host.installObjectiveCGetter()
+        let original = Host(), destination = Host(), local = try store()
+        defer { try? FileManager.default.removeItem(at: local.directory) }
+        original.text = "旧"; original.acceptsMarks = true
+        destination.text = "前后"; destination.caret = 1
+        var focused = original
+        var reads = 0
+        var traces: [KeyboardToolbarPasteTrace] = []
+        let dictionary = try #require(Bundle.main.url(forResource: "dict_pinyin", withExtension: "dat"))
+        let model = StandaloneKeyboardCoordinator(proxy: { focused }, fullAccess: { true }, localStore: local,
+            dictionaryURL: dictionary, nativeHostComposition: true,
+            readClipboardForExplicitEntry: { reads += 1; return "https://example.com/" },
+            pasteboardChangeCount: { 1 }, recordToolbarPaste: { traces.append($0) })
+        model.activate()
+        for key in "ni" { model.type(String(key)) }
+        #expect(original.marked == "ni")
+        let originalOwner = try #require(local.load()?.hostDocumentID)
+        focused = destination
+        model.hostChanged(selectionChanged: true)
+        #expect(model.foreignHostComposition)
+        #expect(model.canTranslate)
+        model.pasteText()
+        #expect(traces.map(\.outcome) == [.inserted])
+        #expect(traces.last?.atClick.compositionScope == .otherDocument)
+        #expect(destination.text == "前https://example.com/后" && destination.writes == 1 && destination.deletes == 0)
+        #expect(original.text == "旧" && original.marked == "ni" && original.writes == 0 && reads == 1)
+        #expect(try local.load()?.hostPinyin?.pinyin == "ni")
+        #expect(try local.load()?.hostDocumentID == originalOwner)
+        focused = original
+        model.hostChanged(selectionChanged: true)
+        #expect(!model.canTranslate)
+        model.pasteText()
+        #expect(traces.last?.outcome == .composing && reads == 1 && original.writes == 0)
+        #expect(traces.last?.atClick.compositionScope == .currentOrUnverified)
+    }
+
+    @Test func webURLPasteKeepsQueryAndInsertsOnceAtTheVerifiedCaret() throws {
+        try Host.installObjectiveCGetter()
+        let host = Host(), local = try store()
+        defer { try? FileManager.default.removeItem(at: local.directory) }
+        let board = UIPasteboard.withUniqueName()
+        defer { UIPasteboard.remove(withName: board.name) }
+        let link = "https://example.com/reel/sample/?token=abc%2Bdef=="
+        board.url = try #require(URL(string: link))
+        #expect(board.numberOfItems == 1 && board.hasURLs)
+        host.text = "前后"; host.caret = 1
+        var reads = 0
+        let model = StandaloneKeyboardCoordinator(proxy: { host }, fullAccess: { true }, localStore: local,
+            readClipboardForExplicitEntry: { reads += 1; return ExplicitRecentPaste.read(from: board) },
+            pasteboardChangeCount: { board.changeCount })
+        model.activate(); model.pasteText()
+        #expect(host.text == "前" + link + "后" && host.writes == 1 && host.deletes == 0 && reads == 1)
+        #expect(model.quickReceive.requestID == nil && !model.quickReceivePresented)
+
+        board.items = [["public.url": try #require(URL(string: link))], ["public.utf8-plain-text": "B"]]
+        #expect(ExplicitRecentPaste.read(from: board) == nil)
+        board.image = UIImage(systemName: "star")
+        #expect(ExplicitRecentPaste.read(from: board) == nil)
+    }
+
     @Test func plainPasteCommitsLiteralTextToTheActiveEditorWithoutReceiving() throws {
         try Host.installObjectiveCGetter()
         let host = Host(), local = try store()
