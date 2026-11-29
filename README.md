@@ -6,7 +6,7 @@
 
 ![在 iPhone 空白备忘录中拍摄的 AI 翻译键盘，包含翻译工具栏和字母键盘](docs/images/keyboard-on-device.png)
 
-上图为 Build 107 的真机键盘。当前源码版本为 **0.8.4（Build 112）**。[更新记录](CHANGELOG.md)
+上图为 Build 107 的真机键盘。当前源码版本为 **0.8.4（Build 113）**。[更新记录](CHANGELOG.md)
 
 ## 打字和翻译
 

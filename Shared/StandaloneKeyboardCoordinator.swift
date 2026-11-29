@@ -224,6 +224,7 @@ enum KeyboardReturnAction: Equatable {
         var clipboardUnchanged: Bool?
         var recheckMilliseconds: Double?
     }
+    private static let toolbarPasteRecoveryWindow = Duration.milliseconds(250)
     @ObservationIgnored private var toolbarPasteActive = false
     @ObservationIgnored private var pendingToolbarPaste: ToolbarPaste?
     @ObservationIgnored private var toolbarPasteTask: Task<Void, Never>?
@@ -773,14 +774,18 @@ enum KeyboardReturnAction: Equatable {
         pendingToolbarPaste = paste
         if let issue { finishToolbarPaste(paste.id, issue); return }
 
-        // A foreground/host callback and this tap do not have to arrive in
-        // order. Once, let UIKit publish the caret for this visible activation.
+        // The first read may precede UIKit's caret callback after foregrounding.
+        // Keep the same tap alive only within its original recovery window.
         if let point, pasteTargetIssue(point) == nil, point.snapshot.documentID == lifecycle.activeDocumentID {
             completeToolbarPaste(paste.id, at: point)
         } else {
             toolbarPasteTask = Task { @MainActor [weak self] in
                 do { try await Task.sleep(for: .milliseconds(55)) } catch { return }
                 self?.recheckToolbarPaste(paste.id)
+                guard self?.pendingToolbarPaste?.id == paste.id else { return }
+                let deadline = paste.started.advanced(by: Self.toolbarPasteRecoveryWindow)
+                do { try await ContinuousClock().sleep(until: deadline) } catch { return }
+                self?.expireToolbarPaste(paste.id)
             }
         }
     }
@@ -809,13 +814,17 @@ enum KeyboardReturnAction: Equatable {
         pendingToolbarPaste = paste
         // iOS can suspend the extension. Never run a delayed tap on a much
         // later foreground, even if it happens to expose the same text.
-        guard elapsed <= 250 else { finishToolbarPaste(id, .recheckExpired); return }
+        guard paste.started.duration(to: .now) <= Self.toolbarPasteRecoveryWindow else {
+            finishToolbarPaste(id, .recheckExpired); return
+        }
         if let issue = toolbarPastePreflight() { finishToolbarPaste(id, issue); return }
         guard !paste.targetChanged else { finishToolbarPaste(id, .positionChanged); return }
         guard paste.clipboardVersion != nil else { finishToolbarPaste(id, .clipboardVersionUnavailable); return }
         let current = try? currentPoint()
-        if let issue = pasteTargetIssue(current) { finishToolbarPaste(id, issue); return }
-        guard let current, let documentID = current.snapshot.documentID else { return }
+        // A transiently missing caret leaves this tap eligible for the first
+        // valid host callback. The deadline never attempts an insertion.
+        guard let current, pasteTargetIssue(current) == nil,
+              let documentID = current.snapshot.documentID else { return }
         if let initial = paste.initial {
             if let initialID = initial.snapshot.documentID, initialID != documentID {
                 finishToolbarPaste(id, .documentChanged); return
@@ -842,6 +851,12 @@ enum KeyboardReturnAction: Equatable {
             finishToolbarPaste(id, .positionChanged); return
         }
         completeToolbarPaste(id, at: current)
+    }
+
+    private func expireToolbarPaste(_ id: UUID) {
+        guard let paste = pendingToolbarPaste, paste.id == id else { return }
+        pendingToolbarPaste?.recheckMilliseconds = Self.pasteMilliseconds(since: paste.started)
+        finishToolbarPaste(id, pasteTargetIssue(try? currentPoint()) ?? .recheckExpired)
     }
 
     private func completeToolbarPaste(_ id: UUID, at point: KeyboardInsertionPoint) {
@@ -893,6 +908,10 @@ enum KeyboardReturnAction: Equatable {
             pendingToolbarPaste?.targetChanged = true
         } else if paste.observed == nil, let point, pasteTargetIssue(point) == nil {
             pendingToolbarPaste?.observed = point
+            // Run after the enclosing host refresh has bound the new snapshot.
+            // Only the first usable observation can schedule this recheck.
+            let id = paste.id
+            Task { @MainActor [weak self] in self?.recheckToolbarPaste(id) }
         }
     }
 

@@ -618,6 +618,26 @@ import UIKit
         #expect(reads == 2 && model.canTranslate)
     }
 
+    @Test func foregroundPasteSurvivesMissingIdentityAtTheFirstRecheck() async throws {
+        try Host.installObjectiveCGetter()
+        let host = Host(), local = try store()
+        defer { try? FileManager.default.removeItem(at: local.directory) }
+        host.text = "前后"; host.caret = 1; host.rawIdentifier = nil
+        var reads = 0
+        var traces: [KeyboardToolbarPasteTrace] = []
+        let model = StandaloneKeyboardCoordinator(proxy: { host }, fullAccess: { true }, localStore: local,
+            readClipboardForExplicitEntry: { reads += 1; return "A" },
+            pasteboardChangeCount: { 1 }, recordToolbarPaste: { traces.append($0) })
+        model.activate(); model.pasteText()
+        try await Task.sleep(for: .milliseconds(90))
+        #expect(reads == 0 && host.writes == 0)
+        host.rawIdentifier = NSUUID(); model.hostChanged(selectionChanged: true)
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(host.text == "前A后" && host.writes == 1 && host.deletes == 0)
+        #expect(reads == 1 && traces.map(\.outcome) == [.inserted])
+        #expect(!model.quickReceivePresented && model.quickReceive.requestID == nil && model.canTranslate)
+    }
+
     @Test func rapidForegroundPasteUsesExactlyOneSnapshotPerTapAcrossTenResumes() async throws {
         try Host.installObjectiveCGetter()
         let host = Host(), local = try store()
@@ -734,9 +754,10 @@ import UIKit
             pasteboardChangeCount: { 1 }, recordToolbarPaste: { traces.append($0) })
         host.rawIdentifier = nil
         model.activate(); model.pasteText()
-        try await Task.sleep(for: .milliseconds(110))
+        try await Task.sleep(for: .milliseconds(310))
         #expect(model.notice == "输入框位置无法确认，未粘贴。" && reads == 0 && host.writes == 0)
         host.rawIdentifier = NSUUID(); model.hostChanged()
+        #expect(reads == 0 && host.writes == 0)
         model.type("n")
         model.deactivate(); model.activate()
         #expect(model.compositionText == "n")
