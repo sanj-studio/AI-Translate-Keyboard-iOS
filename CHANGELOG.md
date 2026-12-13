@@ -1,5 +1,12 @@
 # 更新记录
 
+## 0.8.4（Build 118）
+
+- 严格隔离 Gemini 的 System Instruction、翻译元数据与 XML `<source_text>` 待译正文，修复指令形态正文漏译与自述子句省略。
+- 禁止擅自补全早晚、未知性别词及其他原文未明确的信息；保留全部语言、三档语气及动态模型选择。
+- Gemini 3.5 Flash-Lite 使用 `MINIMAL` 思考级别、`temperature: 0.1` 与纯文本输出，并增加不触发重试或额外请求的轻量本地完整性校验。
+- 保留 Build 116 键盘布局、OpenAI、Apple 本地引擎及所有用户设置与数据。
+
 ## 0.8.4（Build 117）
 
 - Gemini 默认改为短句实测更快的 Gemini 3.5 Flash-Lite，使用 MINIMAL 思考级别；Carbon、Hydrogen、Neon 和 3.8 Flash 可按项目权限选择。

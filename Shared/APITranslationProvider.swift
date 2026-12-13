@@ -371,9 +371,13 @@ public struct APITranslationProvider: TranslationProvider {
                     "service_tier": "default", "tools": [], "tool_choice": "none", "max_output_tokens": 16384]
         } else {
             url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent")!
+            let geminiPrompt = input.geminiTranslationPrompt
+            var generationConfig: [String: Any] = ["thinkingConfig": ["thinkingLevel": effort]]
+            if model == Self.geminiModelID { generationConfig["temperature"] = 0.1 }
             body = [
-                "contents": [["role": "user", "parts": [["text": input.cloudTranslationPrompt]]]],
-                "generationConfig": ["thinkingConfig": ["thinkingLevel": effort]]
+                "systemInstruction": ["parts": [["text": geminiPrompt.systemInstruction]]],
+                "contents": [["role": "user", "parts": [["text": geminiPrompt.userContent]]]],
+                "generationConfig": generationConfig
             ]
         }
         var request = URLRequest(url: url)
@@ -422,13 +426,16 @@ public struct APITranslationProvider: TranslationProvider {
         guard let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw APIProviderFailure.malformedResponse
         }
-        let text = try provider == .openAI ? openAIText(payload) : geminiText(payload)
+        let text = try provider == .openAI ? openAIText(payload) : geminiText(payload, source: input.source)
         try Task.checkCancellation()
         let result = try TranslationResult(requestID: input.id, text: text, provider: "\(displayName) · \(model)")
         trace?.mark(.firstText)
         trace?.mark(.parsed)
         if provider == .openAI {
             try TranslationOutputValidation.validate(text, for: input)
+            trace?.markCloud(.translationValidated)
+        } else {
+            try TranslationOutputValidation.validateGeminiOutput(text, for: input)
             trace?.markCloud(.translationValidated)
         }
         return result
@@ -469,7 +476,7 @@ public struct APITranslationProvider: TranslationProvider {
         return text
     }
 
-    private func geminiText(_ payload: [String: Any]) throws -> String {
+    private func geminiText(_ payload: [String: Any], source: String) throws -> String {
         if let feedback = payload["promptFeedback"] as? [String: Any], feedback["blockReason"] != nil {
             throw APIProviderFailure.refused
         }
@@ -497,6 +504,12 @@ public struct APITranslationProvider: TranslationProvider {
             trace?.addGeminiUsage(prompt: usage["promptTokenCount"] as? Int, output: usage["candidatesTokenCount"] as? Int,
                                   thinking: usage["thoughtsTokenCount"] as? Int, total: usage["totalTokenCount"] as? Int,
                                   completeResponse: true)
+        }
+        if source.contains("<") || source.contains(">") || source.contains("&") {
+            text = text
+                .replacingOccurrences(of: "&lt;", with: "<")
+                .replacingOccurrences(of: "&gt;", with: ">")
+                .replacingOccurrences(of: "&amp;", with: "&")
         }
         return text
     }

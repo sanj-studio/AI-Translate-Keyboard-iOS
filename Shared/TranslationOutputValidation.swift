@@ -32,6 +32,19 @@ public enum TranslationOutputValidation {
         }
     }
 
+    /// Lightweight local integrity check for Gemini plain-text output without retries or extra AI calls.
+    public static func validateGeminiOutput(_ output: String, for request: TranslationRequest) throws {
+        guard !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw TranslationFailure.emptyOutput
+        }
+        let boundaryTags = ["<metadata>", "</metadata>", "<source_text>", "</source_text>"]
+        let lowerOutput = output.lowercased()
+        let lowerSource = request.source.lowercased()
+        if boundaryTags.contains(where: { lowerOutput.contains($0) && !lowerSource.contains($0) }) {
+            throw APIProviderFailure.malformedResponse
+        }
+    }
+
     private static let languageHeadings: Set<String> = ["源语言", "原文语言", "检测到的语言", "source language", "detected language"]
     private static let translationHeadings: Set<String> = ["译文", "中文译文", "翻译结果", "translation", "translation result"]
     private static let metadataLanguageValues = Set(TranslationLanguage.available.flatMap { language in
