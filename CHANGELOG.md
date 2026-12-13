@@ -1,5 +1,12 @@
 # 更新记录
 
+## 0.8.4（Build 117）
+
+- Gemini 默认改为短句实测更快的 Gemini 3.5 Flash-Lite，使用 MINIMAL 思考级别；Carbon、Hydrogen、Neon 和 3.8 Flash 可按项目权限选择。
+- Gemini 和 OpenAI 支持刷新兼容的文字模型和修改选择。OpenAI 推荐模型仍为 GPT-6 Luna。
+- 设置中心新增 Gemini API 脱敏诊断，分别显示连接复用、请求上传、HTTP 首字节、完整响应、解析校验及键盘写入。
+- 保留普通完整响应模式及 Build 116 键盘布局。
+
 ## 0.8.4（Build 116）
 
 - Gemini 改用付费模型 Gemini 4 Carbon，使用 LOW 思考级别。原 API Key 保存和键盘授权流程沿用；需要可访问 Carbon 的付费项目。

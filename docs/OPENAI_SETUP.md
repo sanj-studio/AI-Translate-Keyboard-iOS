@@ -2,7 +2,7 @@
 
 [安装手册](INSTALLATION.md) · [故障排查](TROUBLESHOOTING.md) · [安全与隐私](../SECURITY.md) · [English](OPENAI_SETUP.en.md)
 
-本应用使用 OpenAI Responses API，固定模型为 **GPT-6 Luna**（`gpt-6-luna`）。OpenAI API 用量和 ChatGPT 订阅分开计算。测试前确认自己的项目有模型访问权限和可用额度。[OpenAI API 价格](https://openai.com/api/pricing/)
+本应用使用 OpenAI Responses API，默认模型为 **GPT-6 Luna**（`gpt-6-luna`）。OpenAI API 用量和 ChatGPT 订阅分开计算。在设置中点「刷新模型列表」读取当前项目可见的兼容文字模型。选择后下一次翻译生效；「使用推荐模型」恢复 Luna。测试前确认自己的项目有模型访问权限和可用额度。[OpenAI API 价格](https://openai.com/api/pricing/)
 
 ## 创建并保存自己的 Key
 
@@ -22,7 +22,7 @@
 | 提示 | 检查项目 |
 | --- | --- |
 | 401 | 核对 Key 是否完整、是否属于正确项目，以及是否已被撤销。 |
-| 403 或 404 | 核对项目能否使用固定模型、Responses 写入权限和地区资格。主 App 成功但键盘失败时，先检查两处键盘权限和共享 Keychain 配置。 |
+| 403 或 404 | 核对项目能否使用所选模型、Responses 写入权限和地区资格。主 App 成功但键盘失败时，先检查两处键盘权限和共享 Keychain 配置。 |
 | 429 | 区分请求限速和余额或项目额度不足，核对项目用量与服务错误。 |
 | 超时或断线 | 保留原文，检查网络与服务状态；恢复后用一条公开短句手动重试。 |
 

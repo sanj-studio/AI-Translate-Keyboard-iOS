@@ -4,7 +4,7 @@
 
 [Installation](INSTALLATION.en.md) · [Troubleshooting](TROUBLESHOOTING.en.md) · [Security](../SECURITY.md)
 
-This app uses **GPT-6 Luna** (`gpt-6-luna`) through the OpenAI **Responses API** on `api.openai.com`. The app displays the fixed model under **模型**. API usage and billing are separate from a ChatGPT subscription. You need access to an API project, an active API billing arrangement if required by that project, and a model the project can use. [OpenAI developer quickstart](https://developers.openai.com/api/docs/quickstart) · [API pricing](https://openai.com/api/pricing/)
+This app defaults to **GPT-6 Luna** (`gpt-6-luna`) through the OpenAI **Responses API** on `api.openai.com`. Tap **刷新模型列表** in OpenAI settings to list compatible text models visible to your key. A new selection applies to the next translation. API usage and billing are separate from a ChatGPT subscription. You need access to an API project, an active API billing arrangement if required by that project, and a model the project can use. [OpenAI developer quickstart](https://developers.openai.com/api/docs/quickstart) · [API pricing](https://openai.com/api/pricing/)
 
 ## 1. Create a project key with only the needed access
 

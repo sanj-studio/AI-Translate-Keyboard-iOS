@@ -172,7 +172,7 @@ enum TranslationSurface: String {
             if provider == .gemini { trace.recordGeminiSurface(surface) }
             let key = try APIProviderCredentials.readWithIdentity(provider: provider, keyboardOnly: surface.isKeyboard)
             trace.mark(.authorizationReady)
-            trace.markOpenAI(.credentialRead)
+            trace.markCloud(.credentialRead)
             let result = try await APITranslationProvider(provider: provider, credential: key.secret, trace: trace).translate(request)
             try Task.checkCancellation()
             guard (try? APIProviderCredentials.identity(provider: provider, keyboardOnly: surface.isKeyboard)) == key.id else {

@@ -25,19 +25,22 @@ public enum AIProviderID: String, Codable, CaseIterable, Hashable, Sendable, Ide
 /// The old model field stays decodable so settings written by earlier builds can migrate.
 public struct APIProviderConfiguration: Codable, Equatable, Sendable {
     public var modelID: String
+    public var selectedModelID: String?
     public var allowKeyboard: Bool
 
-    public init(modelID: String = "", allowKeyboard: Bool = false) {
+    public init(modelID: String = "", allowKeyboard: Bool = false, selectedModelID: String? = nil) {
         self.modelID = modelID
         self.allowKeyboard = allowKeyboard
+        self.selectedModelID = selectedModelID
     }
 
-    private enum CodingKeys: CodingKey { case modelID, allowKeyboard }
+    private enum CodingKeys: CodingKey { case modelID, allowKeyboard, selectedModelID }
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         modelID = try values.decodeIfPresent(String.self, forKey: .modelID) ?? ""
         allowKeyboard = try values.decodeIfPresent(Bool.self, forKey: .allowKeyboard) ?? false
+        selectedModelID = try values.decodeIfPresent(String.self, forKey: .selectedModelID)
     }
 }
 
@@ -96,9 +99,9 @@ private final class APINetworkDelegate: NSObject, URLSessionTaskDelegate, @unche
             return max(0, end.timeIntervalSince(start) * 1000)
         }
         if !durations.isEmpty { trace?.connection(milliseconds: durations.reduce(0, +)) }
-        if task.originalRequest?.url?.host == "api.openai.com" {
+        if trace != nil {
             func duration(_ start: Date?, _ end: Date?) -> Double? {
-                guard let start, let end, end >= start else { return nil }
+                guard let start, let end, end > start else { return nil }
                 return end.timeIntervalSince(start) * 1000
             }
             let transaction = metrics.transactionMetrics.last
@@ -120,18 +123,20 @@ private final class APINetworkDelegate: NSObject, URLSessionTaskDelegate, @unche
                             transaction.secureConnectionStartDate ?? transaction.connectEndDate)
                     }
                 }
-                trace?.recordOpenAISystemPhases(timestamps, protocolName: proto)
-                if transaction.isCellular { trace?.recordOpenAINetwork(.cellular, source: "task_metrics") }
+                trace?.recordCloudSystemPhases(timestamps, protocolName: proto)
+                if transaction.isCellular { trace?.recordCloudNetwork(.cellular, source: "task_metrics") }
             }
-            trace?.recordOpenAIHTTP(.init(
+            trace?.recordCloudHTTP(.init(
                 connectionReused: transaction?.isReusedConnection,
                 transactionCount: metrics.transactionMetrics.count,
-                dnsMilliseconds: duration(transaction?.domainLookupStartDate, transaction?.domainLookupEndDate),
-                tlsMilliseconds: duration(transaction?.secureConnectionStartDate, transaction?.secureConnectionEndDate),
+                dnsMilliseconds: transaction?.isReusedConnection == true ? nil
+                    : duration(transaction?.domainLookupStartDate, transaction?.domainLookupEndDate),
+                tlsMilliseconds: transaction?.isReusedConnection == true ? nil
+                    : duration(transaction?.secureConnectionStartDate, transaction?.secureConnectionEndDate),
                 requestSentToResponseMilliseconds: duration(transaction?.requestEndDate, transaction?.responseStartDate)
             ), requestStarted: transaction?.requestStartDate, requestSent: transaction?.requestEndDate,
                responseStarted: transaction?.responseStartDate)
-            trace?.openAIMetricsCollected()
+            trace?.cloudMetricsCollected()
         }
     }
 }
@@ -167,11 +172,11 @@ public struct OfficialAPIHTTPTransport: APIHTTPTransport {
         let pooled = openAI || gemini
         let session = openAI ? Self.openAISession : gemini ? Self.geminiSession : Self.makeSession(trace: trace)
         #if canImport(Network)
-        if openAI {
+        if pooled, trace != nil {
             let path = Self.pathMonitor.currentPath
             if path.status == .satisfied {
-                if path.usesInterfaceType(.wifi) { trace?.recordOpenAINetwork(.wifi, source: "system_path_snapshot") }
-                else if path.usesInterfaceType(.cellular) { trace?.recordOpenAINetwork(.cellular, source: "system_path_snapshot") }
+                if path.usesInterfaceType(.wifi) { trace?.recordCloudNetwork(.wifi, source: "system_path_snapshot") }
+                else if path.usesInterfaceType(.cellular) { trace?.recordCloudNetwork(.cellular, source: "system_path_snapshot") }
             }
         }
         #endif
@@ -201,7 +206,7 @@ public struct OfficialAPIHTTPTransport: APIHTTPTransport {
         } catch is CancellationError { throw CancellationError() }
         catch let failure as APIProviderFailure { throw failure }
         catch let e as URLError {
-            if openAI { trace?.recordOpenAITransportFailure(e.code) }
+            if pooled { trace?.recordCloudTransportFailure(e.code) }
             if e.code == .cancelled { throw CancellationError() }
             throw e.code == .timedOut ? APIProviderFailure.timeout : .network
         } catch { throw APIProviderFailure.network }
@@ -236,7 +241,7 @@ actor APIBodyCollector {
 /// One buffered JSON response from the selected official API. No retries or provider fallback.
 public struct APITranslationProvider: TranslationProvider {
     public static let defaultOpenAIModelID = "gpt-6-luna"
-    public static let geminiModelID = "gemini-4-carbon"
+    public static let geminiModelID = "gemini-3.5-flash-lite"
 
     public var displayName: String { provider.displayName }
     private let provider: AIProviderID
@@ -261,6 +266,88 @@ public struct APITranslationProvider: TranslationProvider {
         }
     }
 
+    static func resolvedModel(for provider: AIProviderID, selected: String?) -> String? {
+        if let selected, (try? modelProfile(selected, for: provider)) != nil { return selected }
+        return modelID(for: provider)
+    }
+
+    private static func modelProfile(_ model: String, for provider: AIProviderID) throws -> String {
+        switch provider {
+        case .gemini:
+            switch model {
+            case "gemini-3.5-flash-lite": return "MINIMAL"
+            case "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-neon", "gemini-3.8-flash": return "LOW"
+            default: break
+            }
+        case .openAI:
+            // These official Responses text families have explicit, compatible reasoning settings.
+            let families = [
+                "gpt-6.3-astra": "low", "gpt-6.2-astra": "low", "gpt-6.2-sol": "low",
+                "gpt-6.1-sol": "low", "gpt-6-astra": "low", "gpt-6.1-terra": "none",
+                "gpt-6-sol": "none", "gpt-6-luna": "none"
+            ]
+            let base = model.replacingOccurrences(of: #"-[0-9]{4}-[0-9]{2}-[0-9]{2}$"#, with: "", options: .regularExpression)
+            if let effort = families[base] { return effort }
+        default: throw APIProviderFailure.unsupportedProvider
+        }
+        throw APIProviderFailure.modelUnavailable
+    }
+
+    static func catalogPage(_ data: Data, for provider: AIProviderID) throws -> (models: [String], next: String?) {
+        guard let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let entries = payload[provider == .gemini ? "models" : "data"] as? [[String: Any]]
+        else { throw APIProviderFailure.malformedResponse }
+        let models = entries.compactMap { entry -> String? in
+            if provider == .gemini {
+                guard let name = entry["name"] as? String, name.hasPrefix("models/"),
+                      (entry["supportedGenerationMethods"] as? [String])?.contains("generateContent") == true
+                else { return nil }
+                return String(name.dropFirst("models/".count))
+            }
+            return entry["id"] as? String
+        }.filter { (try? modelProfile($0, for: provider)) != nil }
+        let next = provider == .gemini ? payload["nextPageToken"] as? String : nil
+        return (models, next?.isEmpty == false ? next : nil)
+    }
+
+    /// The project-scoped catalog does not issue billable generation probes.
+    func availableTextModels() async throws -> [String] {
+        try Self.validateCredential(credential)
+        guard Self.modelID(for: provider) != nil else { throw APIProviderFailure.unsupportedProvider }
+        let endpoint = provider == .gemini
+            ? "https://generativelanguage.googleapis.com/v1beta/models" : "https://api.openai.com/v1/models"
+        var models = Set<String>()
+        var pageToken: String?
+        var seen = Set<String>()
+        repeat {
+            var url = URLComponents(string: endpoint)!
+            if provider == .gemini {
+                url.queryItems = [.init(name: "pageSize", value: "100")]
+                if let pageToken { url.queryItems?.append(.init(name: "pageToken", value: pageToken)) }
+            }
+            guard let address = url.url else { throw APIProviderFailure.malformedResponse }
+            var request = URLRequest(url: address, timeoutInterval: 20)
+            authorize(&request)
+            let collector = APIBodyCollector()
+            try await transport.perform(request, trace: nil, onHeaders: { try await collector.headers($0) },
+                                        onChunk: { try await collector.append($0) })
+            let page = try Self.catalogPage(try await collector.result(), for: provider)
+            models.formUnion(page.models)
+            if let next = page.next {
+                guard next.utf8.count <= 2048, seen.count < 20, seen.insert(next).inserted else {
+                    throw APIProviderFailure.malformedResponse
+                }
+            }
+            pageToken = page.next
+        } while pageToken != nil
+        return models.sorted()
+    }
+
+    private func authorize(_ request: inout URLRequest) {
+        if provider == .openAI { request.setValue("Bearer \(credential)", forHTTPHeaderField: "Authorization") }
+        else { request.setValue(credential, forHTTPHeaderField: "x-goog-api-key") }
+    }
+
     public static func validateCredential(_ credential: String) throws {
         guard !credential.isEmpty else { throw APIProviderFailure.credentialMissing }
         guard (8...4096).contains(credential.utf8.count),
@@ -272,20 +359,21 @@ public struct APITranslationProvider: TranslationProvider {
 
     public func makeRequest(_ input: TranslationRequest) throws -> URLRequest {
         try Self.validateCredential(credential)
-        guard let model = Self.modelID(for: provider) else { throw APIProviderFailure.unsupportedProvider }
         guard input.settings.selectedProvider == provider else { throw TranslationFailure.wrongRequest }
+        let model = input.settings.providerConfiguration.modelID
+        let effort = try Self.modelProfile(model, for: provider)
         let url: URL
         let body: [String: Any]
         if provider == .openAI {
             url = URL(string: "https://api.openai.com/v1/responses")!
             body = ["model": model, "input": [["role": "user", "content": input.cloudTranslationPrompt]],
-                    "store": false, "stream": false, "reasoning": ["effort": "none"],
+                    "store": false, "stream": false, "reasoning": ["effort": effort],
                     "service_tier": "default", "tools": [], "tool_choice": "none", "max_output_tokens": 16384]
         } else {
             url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent")!
             body = [
                 "contents": [["role": "user", "parts": [["text": input.cloudTranslationPrompt]]]],
-                "generationConfig": ["thinkingConfig": ["thinkingLevel": "LOW"]]
+                "generationConfig": ["thinkingConfig": ["thinkingLevel": effort]]
             ]
         }
         var request = URLRequest(url: url)
@@ -293,8 +381,7 @@ public struct APITranslationProvider: TranslationProvider {
         request.timeoutInterval = 90
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        if provider == .openAI { request.setValue("Bearer \(credential)", forHTTPHeaderField: "Authorization") }
-        else { request.setValue(credential, forHTTPHeaderField: "x-goog-api-key") }
+        authorize(&request)
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return request
     }
@@ -302,15 +389,16 @@ public struct APITranslationProvider: TranslationProvider {
     public func translate(_ input: TranslationRequest) async throws -> TranslationResult {
         try input.validate()
         try Task.checkCancellation()
-        guard let model = Self.modelID(for: provider) else { throw APIProviderFailure.unsupportedProvider }
         let request = try makeRequest(input)
-        trace?.markOpenAI(.requestBodyReady)
+        let model = input.settings.providerConfiguration.modelID
+        let effort = try Self.modelProfile(model, for: provider)
+        trace?.modelParameters(.init(reasoningEffort: effort.lowercased(), verbosity: nil))
+        trace?.markCloud(.requestBodyReady)
         trace?.selectedModel(model)
         trace?.mark(.requestPrepared)
         trace?.mark(.authorizationReady)
         if provider == .openAI {
             trace?.recordOpenAIRequestTier("default")
-            trace?.modelParameters(.init(reasoningEffort: "none", verbosity: nil))
             trace?.beginOpenAIRequest()
         } else {
             trace?.beginGeminiAttempt()
@@ -321,11 +409,11 @@ public struct APITranslationProvider: TranslationProvider {
             trace?.mark(.headersReceived)
             trace?.http(status: response.statusCode, requestID:
                 response.value(forHTTPHeaderField: "x-request-id") ?? response.value(forHTTPHeaderField: "x-goog-request-id"))
-            trace?.recordOpenAIHeaders(processing: response.value(forHTTPHeaderField: "openai-processing-ms"),
+            trace?.recordCloudHeaders(processing: response.value(forHTTPHeaderField: "openai-processing-ms"),
                                        serverTiming: response.value(forHTTPHeaderField: "server-timing"))
             try await collector.headers(response)
         }, onChunk: { chunk in
-            trace?.markOpenAI(.firstParserChunk)
+            trace?.markCloud(.firstParserChunk)
             try await collector.append(chunk)
         })
         try Task.checkCancellation()
@@ -338,9 +426,11 @@ public struct APITranslationProvider: TranslationProvider {
         try Task.checkCancellation()
         let result = try TranslationResult(requestID: input.id, text: text, provider: "\(displayName) · \(model)")
         trace?.mark(.firstText)
-        if provider == .openAI { try TranslationOutputValidation.validate(text, for: input) }
         trace?.mark(.parsed)
-        trace?.markOpenAI(.translationValidated)
+        if provider == .openAI {
+            try TranslationOutputValidation.validate(text, for: input)
+            trace?.markCloud(.translationValidated)
+        }
         return result
     }
 

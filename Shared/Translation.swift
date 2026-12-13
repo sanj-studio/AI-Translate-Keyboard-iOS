@@ -155,7 +155,7 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
     }
     public var providerConfiguration: APIProviderConfiguration {
         var value = providerConfigurations[selectedProvider.rawValue] ?? APIProviderConfiguration()
-        if let fixed = APITranslationProvider.modelID(for: selectedProvider) { value.modelID = fixed }
+        if let model = APITranslationProvider.resolvedModel(for: selectedProvider, selected: value.selectedModelID) { value.modelID = model }
         return value
     }
     public var receiveSettings: Self {
@@ -177,8 +177,8 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
             guard let provider = AIProviderID(rawValue: key) else {
                 throw TranslationFailure.unavailable("AI 服务配置无效；原文未修改。")
             }
-            if let fixed = APITranslationProvider.modelID(for: provider) {
-                value.providerConfigurations[key]?.modelID = fixed
+            if let model = APITranslationProvider.resolvedModel(for: provider, selected: value.providerConfigurations[key]?.selectedModelID) {
+                value.providerConfigurations[key]?.modelID = model
             }
         }
         value.recentTargetCodes = try Self.normalizedCodes([value.target.code] + recentTargetCodes, limit: 8)

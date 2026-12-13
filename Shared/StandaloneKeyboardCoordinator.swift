@@ -2443,9 +2443,9 @@ enum KeyboardReturnAction: Equatable {
             #endif
             let request = try TranslationRequest(source: target.source, settings: capturedSettings, now: now())
             let trace = TranslationTrace(requestID: request.id, provider: request.settings.selectedProvider, startedAt: startedAt)
-            if request.settings.selectedProvider == .openAI {
-                trace.setOpenAISurface(.keyboardInline)
-                trace.markOpenAI(.inputSafetyChecked)
+            if [.gemini, .openAI].contains(request.settings.selectedProvider) {
+                trace.setCloudSurface(.keyboardInline)
+                trace.markCloud(.inputSafetyChecked)
             }
             let id = UUID()
             let changeCount = hostChangeCount
@@ -2507,8 +2507,8 @@ enum KeyboardReturnAction: Equatable {
         if let failure = error as? HostReplacementError {
             let trace = TranslationTrace(requestID: UUID(), provider: requestSettings.selectedProvider, startedAt: startedAt)
             if requestSettings.selectedProvider == .openAI {
-                trace.setOpenAISurface(.keyboardInline)
-                trace.recordOpenAIFailure(failure)
+                trace.setCloudSurface(.keyboardInline)
+                trace.recordCloudFailure(failure)
             }
             trace.recordHostReplacement(.init(stage: .preflight, reason: failure.reason, attempts: 0,
                                               reusedTranslation: false, removedEdgeNewlines: false))
@@ -2531,8 +2531,8 @@ enum KeyboardReturnAction: Equatable {
     private func recordInlineOutcome(_ reason: HostReplacementReason?, status: TranslationTraceStatus,
                                      retained snapshot: RetainedInlineTranslation? = nil) {
         guard let retained = snapshot ?? retainedInlineTranslation else { return }
-        retained.trace.markOpenAI(.replacementEnded)
-        if let reason { retained.trace.recordOpenAIFailure(HostReplacementError(reason: reason)) }
+        retained.trace.markCloud(.replacementEnded)
+        if let reason { retained.trace.recordCloudFailure(HostReplacementError(reason: reason)) }
         if status == .succeeded { retained.trace.mark(.translationAvailable) }
         retained.trace.recordHostReplacement(.init(stage: retained.attempts > 1 ? .reuse : .replacement,
             reason: reason, attempts: retained.attempts, reusedTranslation: retained.attempts > 1,
@@ -2599,7 +2599,7 @@ enum KeyboardReturnAction: Equatable {
     }
 
     private func applyInlineReplacement(_ target: HostTranslationRange, translation: String, changeCount: UInt64) -> Bool {
-        retainedInlineTranslation?.trace.markOpenAI(.replacementStarted)
+        retainedInlineTranslation?.trace.markCloud(.replacementStarted)
         retainedInlineTranslation?.attempts += 1
         guard let proxy = proxy(), target.point.snapshot.documentID == UIKitHostDocument.identifier(of: proxy) else {
             recordInlineRejection(.documentChanged)

@@ -6,7 +6,7 @@
 
 ![在 iPhone 空白备忘录中拍摄的 AI 翻译键盘，包含翻译工具栏和字母键盘](docs/images/keyboard-on-device.png)
 
-上图为 Build 107 的真机键盘。当前源码版本为 **0.8.4（Build 116）**。[更新记录](CHANGELOG.md)
+上图为 Build 107 的真机键盘。当前源码版本为 **0.8.4（Build 117）**。[更新记录](CHANGELOG.md)
 
 ## 打字和翻译
 
@@ -19,8 +19,8 @@
 | 引擎 | 使用条件 | 模型或处理方式 |
 | --- | --- | --- |
 | Apple 本地翻译 | iOS 26 或以上，已安装系统支持的语言包 | 翻译在 iPhone 上完成，无需 API Key |
-| Gemini AI | 自己的 Google AI Studio API Key；在键盘使用时另行授权 | 固定 Gemini 4 Carbon，直连 Google Gemini Developer API，需付费层 |
-| OpenAI | 自己的 OpenAI API 项目 Key；在键盘使用时另行授权 | 固定 GPT-6 Luna，直连 OpenAI Responses API |
+| Gemini AI | 自己的 Google AI Studio API Key；在键盘使用时另行授权 | 默认 Gemini 3.5 Flash-Lite，直连 Google Gemini Developer API |
+| OpenAI | 自己的 OpenAI API 项目 Key；在键盘使用时另行授权 | 默认 GPT-6 Luna，直连 OpenAI Responses API |
 
 在主 App「设置中心 → AI 翻译 → 翻译引擎」切换。云端引擎收到并校验完整译文后才显示结果。
 
@@ -41,7 +41,7 @@
 
 ## 配置自己的 API Key
 
-**Gemini AI 使用付费模型 Gemini 4 Carbon。** Build 116 固定使用 `gemini-4-carbon`，需要启用计费且可调用此模型的 Google Cloud 项目。使用自己的 AI Studio Key，到账的合格 Google Cloud 赠金可抵扣；采用预付方案的账户须保持可用预付余额。标准请求每百万 Token 收费为输入 US$4、输出 US$20，思考 Token 按输出计费。[配置手册](docs/GEMINI_SETUP.md) · [官方定价](https://aistudio.google.com/docs/pricing#gemini-4-carbon)
+**Gemini 默认使用 Gemini 3.5 Flash-Lite。** 符合条件的项目可使用 Google 免费额度。云端引擎设置中的「刷新模型列表」从当前 API Key 的项目读取兼容文字模型。付费模型按实际用量收费，OpenAI API 与 ChatGPT 订阅独立计费。[Gemini 配置手册](docs/GEMINI_SETUP.md) · [Google 官方定价](https://aistudio.google.com/docs/pricing)
 
 使用云端引擎时，在主 App 选择对应引擎，把本人账户创建的 Key 保存到钥匙串，再单独开启该引擎的键盘授权。应用源码不附带凭据。可先用「你好」在主 App 和空白备忘录分别试一次。[Gemini AI 配置](docs/GEMINI_SETUP.md) · [OpenAI 配置](docs/OPENAI_SETUP.md)
 

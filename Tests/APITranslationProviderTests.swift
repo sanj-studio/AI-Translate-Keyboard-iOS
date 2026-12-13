@@ -60,6 +60,68 @@ struct APITranslationProviderTests {
          "usage": ["input_tokens": 18, "output_tokens": 9, "output_tokens_details": ["reasoning_tokens": 0]]]
     }
 
+    @Test(arguments: [
+        (AIProviderID.gemini, "gemini-4-hydrogen", "LOW"),
+        (AIProviderID.gemini, "gemini-3.5-flash-lite", "MINIMAL"),
+        (AIProviderID.openAI, "gpt-6.2-sol", "low"),
+        (AIProviderID.openAI, "gpt-6-luna", "none")
+    ])
+    func selectedModelSurvivesSettingsRoundTripAndDeterminesWireProfile(_ provider: AIProviderID, _ id: String, _ effort: String) throws {
+        var settings = try request(provider).settings
+        settings.providerConfigurations[provider.rawValue]?.selectedModelID = id
+        let restored = try JSONDecoder().decode(TranslationSettings.self, from: JSONEncoder().encode(settings))
+        let live = try TranslationRequest(source: "明天见", settings: restored)
+        let api = APITranslationProvider(provider: provider, credential: offlineKey)
+        let wire = try api.makeRequest(live)
+        let requestBody = try #require(wire.httpBody)
+        let body = try #require(try JSONSerialization.jsonObject(with: requestBody) as? [String: Any])
+        #expect(restored.providerConfiguration.allowKeyboard)
+        #expect(restored.providerConfiguration.modelID == id)
+        if provider == .gemini {
+            #expect(wire.url?.path.hasSuffix("/\(id):generateContent") == true)
+            #expect((body["generationConfig"] as? [String: [String: String]])?["thinkingConfig"]?["thinkingLevel"] == effort)
+        } else {
+            #expect(body["model"] as? String == id)
+            #expect((body["reasoning"] as? [String: String])?["effort"] == effort)
+        }
+    }
+
+    @Test func catalogIsAReadOnlyCompatibilityFilter() async throws {
+        let probe = APIRequestProbe()
+        let data = Data("""
+        {"models":[{"name":"models/gemini-4-carbon","supportedGenerationMethods":["generateContent"]},
+                   {"name":"models/gemini-4-hydrogen","supportedGenerationMethods":["countTokens"]},
+                   {"name":"models/gemini-4-carbon-tts","supportedGenerationMethods":["generateContent"]}]}
+        """.utf8)
+        let api = APITranslationProvider(provider: .gemini, credential: offlineKey,
+                                         transport: APIWireFixture(probe: probe, status: 200, body: data))
+        #expect(try await api.availableTextModels() == ["gemini-4-carbon"])
+        #expect(await probe.count() == 1)
+        let request = try #require(await probe.last())
+        #expect(request.httpMethod == "GET" && request.httpBody == nil)
+        #expect(request.url?.absoluteString.contains(offlineKey) == false)
+        #expect(request.value(forHTTPHeaderField: "x-goog-api-key") == offlineKey)
+        let list = Data("""
+        {"data":[{"id":"gpt-6-luna"},{"id":"gpt-6-luna-2026-12-01"},{"id":"gpt-image-4"},{"id":"gpt-6-sol-audio"}]}
+        """.utf8)
+        #expect(try APITranslationProvider.catalogPage(list, for: .openAI).models == ["gpt-6-luna", "gpt-6-luna-2026-12-01"])
+    }
+
+    @Test func geminiTraceExportsNetworkEvidenceAndLeavesUnreportedTokensUnknown() throws {
+        let trace = TranslationTrace(requestID: UUID(), provider: .gemini)
+        trace.beginGeminiAttempt()
+        trace.recordCloudHTTP(.init(connectionReused: true, transactionCount: 1, dnsMilliseconds: nil,
+                                    tlsMilliseconds: nil, requestSentToResponseMilliseconds: 410),
+                              requestStarted: nil, requestSent: nil, responseStarted: nil)
+        trace.addGeminiUsage(prompt: 210, output: 5, thinking: nil, total: nil, completeResponse: true)
+        let record = trace.finish(status: .succeeded)
+        #expect(record.geminiHTTP?.connectionReused == true)
+        #expect(record.openAIHTTP == nil)
+        let output = String(decoding: try OpenAIDiagnosticTimeline.export([record], provider: .gemini), as: UTF8.self)
+        #expect(output.contains("\"reasoningTokens\" : \"NOT_PROVIDED\""))
+        #expect(output.contains("\"connectionReused\" : true"))
+    }
+
     @Test(arguments: [AIProviderID.openAI, .gemini])
     func fixedModelsSendOneOrdinaryRequestAndDecodeOnlyCompleteJSON(_ provider: AIProviderID) async throws {
         let input = try request(provider)
@@ -88,10 +150,10 @@ struct APITranslationProviderTests {
             #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer " + offlineKey)
             #expect(timing.openAIRequestAttempts == 1 && timing.openAIResponse?.inputTokens == 18)
         } else {
-            #expect(request.url?.absoluteString == "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-carbon:generateContent")
+            #expect(request.url?.absoluteString == "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent")
             #expect(object["stream"] == nil)
             let config = try #require(object["generationConfig"] as? [String: [String: String]])
-            #expect(config == ["thinkingConfig": ["thinkingLevel": "LOW"]])
+            #expect(config == ["thinkingConfig": ["thinkingLevel": "MINIMAL"]])
             let contents = try #require(object["contents"] as? [[String: Any]])
             #expect((contents.first?["parts"] as? [[String: String]])?.first?["text"] == input.cloudTranslationPrompt)
             #expect(request.value(forHTTPHeaderField: "x-goog-api-key") == offlineKey)

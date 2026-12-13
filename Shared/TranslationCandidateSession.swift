@@ -59,14 +59,14 @@ enum TranslationCandidateEngine: String, Codable, Sendable, CaseIterable {
         precondition(operation == nil)
         finishedTiming = nil
         let trace = suppliedTrace ?? TranslationTrace(requestID: request.id, provider: request.settings.selectedProvider, startedAt: startedAt)
-        if request.settings.selectedProvider == .openAI {
+        if [.gemini, .openAI].contains(request.settings.selectedProvider) {
             let openAISurface: OpenAIPerformanceDiagnostic.Surface = switch surface {
             case .app: .appSend
             case .appReceive: .appReceive
             case .keyboardSend: .keyboardSend
             case .keyboardReceive: .keyboardReceive
             }
-            trace.setOpenAISurface(openAISurface)
+            trace.setCloudSurface(openAISurface)
         }
         trace.mark(.requestPrepared)
         let localEnabled = offerLocal && request.settings.selectedProvider == .gemini
@@ -87,7 +87,7 @@ enum TranslationCandidateEngine: String, Codable, Sendable, CaseIterable {
             do {
                 try Task.checkCancellation()
                 try validate()
-                trace.markOpenAI(.inputSafetyChecked)
+                trace.markCloud(.inputSafetyChecked)
                 let result = try await generate(request, trace)
                 try Task.checkCancellation()
                 self?.returnResult(.success(result), engine: .gemini, parent: id, request: request)
@@ -188,8 +188,10 @@ enum TranslationCandidateEngine: String, Codable, Sendable, CaseIterable {
                   result.completedAt <= now.addingTimeInterval(30) else { throw TranslationFailure.wrongRequest }
             let text = engine == .gemini && current.cleanCloudReceiveOutput
                 ? TranslationOutputValidation.cloudReceiveText(result.text, original: request.source) : result.text
-            return try TranslationResult(requestID: result.requestID, text: text,
-                                         completedAt: result.completedAt, provider: result.provider)
+            let validated = try TranslationResult(requestID: result.requestID, text: text,
+                                                  completedAt: result.completedAt, provider: result.provider)
+            if engine == .gemini { current.trace.markCloud(.translationValidated) }
+            return validated
         }
         let status: TranslationTraceStatus = switch checked {
         case .success: .succeeded
@@ -249,9 +251,8 @@ enum TranslationCandidateEngine: String, Codable, Sendable, CaseIterable {
             let value = try result.get()
             current.diagnostic.applied = false
             if manual { try validateChoice(current) } else { try current.validate() }
-            if current.request.settings.selectedProvider == .openAI,
-               current.trace.isOpenAIKeyboardResult {
-                current.trace.markOpenAI(.keyboardDelivered)
+            if current.trace.isCloudKeyboardResult {
+                current.trace.markCloud(.keyboardDelivered)
             }
             current.diagnostic.applied = try current.adopt(value, manual)
             return value
@@ -260,7 +261,7 @@ enum TranslationCandidateEngine: String, Codable, Sendable, CaseIterable {
         case .success: current.diagnostic.applied == false ? .failed : .succeeded
         case .failure(let error): error is CancellationError ? .cancelled : .failed
         }
-        if case .failure(let error) = adopted { current.trace.recordOpenAIFailure(error) }
+        if case .failure(let error) = adopted { current.trace.recordCloudFailure(error) }
         if status == .succeeded {
             current.trace.mark(.translationAvailable, at: selected == .apple ? current.diagnostic.appleFinishedMilliseconds : current.diagnostic.geminiMilliseconds)
         }

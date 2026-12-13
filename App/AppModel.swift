@@ -12,6 +12,10 @@ import Observation
     var geminiKeyConfigured = false
     var geminiKeyboardAllowed = false
     var geminiKeyError: String?
+    private(set) var cloudModels: [AIProviderID: [String]] = [:]
+    private(set) var cloudModelErrors: [AIProviderID: String] = [:]
+    private(set) var refreshingCloudModels: Set<AIProviderID> = []
+    private var modelCatalogCredentials: [AIProviderID: UUID] = [:]
     let translationCandidates = TranslationCandidateSession()
     var translationWorking: Bool { translationCandidates.running }
     private var store: SharedStore?
@@ -161,6 +165,40 @@ import Observation
     private func refreshGeminiKeyStatus() {
         geminiKeyConfigured = APIProviderCredentials.hasCredential(provider: .gemini)
         geminiKeyboardAllowed = APIProviderCredentials.hasCredential(provider: .gemini, keyboardOnly: true)
+    }
+
+    func refreshCloudModels(_ provider: AIProviderID) async {
+        guard refreshingCloudModels.insert(provider).inserted else { return }
+        defer { refreshingCloudModels.remove(provider) }
+        cloudModelErrors[provider] = nil
+        do {
+            let credential = try APIProviderCredentials.readWithIdentity(provider: provider, keyboardOnly: false)
+            let models = try await APITranslationProvider(provider: provider, credential: credential.secret).availableTextModels()
+            guard try APIProviderCredentials.identity(provider: provider) == credential.id else {
+                throw CancellationError()
+            }
+            cloudModels[provider] = models
+            modelCatalogCredentials[provider] = credential.id
+        } catch {
+            cloudModels[provider] = nil
+            modelCatalogCredentials[provider] = nil
+            if !(error is CancellationError) { cloudModelErrors[provider] = Self.safeError(error) }
+        }
+    }
+
+    func chooseCloudModel(_ id: String?, for provider: AIProviderID) {
+        if let id {
+            guard cloudModels[provider]?.contains(id) == true,
+                  let identity = modelCatalogCredentials[provider],
+                  (try? APIProviderCredentials.identity(provider: provider)) == identity else {
+                cloudModelErrors[provider] = "请刷新当前 Key 的模型列表，再选择模型。"
+                return
+            }
+        }
+        var configuration = settings.providerConfigurations[provider.rawValue] ?? .init()
+        configuration.selectedModelID = id
+        settings.providerConfigurations[provider.rawValue] = configuration
+        saveSettings()
     }
 
     func saveGeminiKey(_ key: String) {

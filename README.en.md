@@ -6,7 +6,7 @@ A custom iPhone keyboard for typing and translating in the same text field. Type
 
 ![AI Translate Keyboard in a blank Notes document on an iPhone, showing the translation toolbar and alphabetic key grid](docs/images/keyboard-on-device.png)
 
-**Current source version** 0.8.4 (Build 116). Choose Apple local translation, Gemini AI, or OpenAI. The two cloud engines use your own API keys and fixed models. See the [changelog](CHANGELOG.md).
+**Current source version** 0.8.4 (Build 117). Choose Apple local translation, Gemini AI, or OpenAI. The two cloud engines use your own API keys and selectable compatible text models. See the [changelog](CHANGELOG.md).
 
 The screenshot shows the keyboard running Build 107. The email-domain suggestion ribbon introduced in Build 108 appears after you type an address name followed by `@`.
 
@@ -36,14 +36,14 @@ The screenshot shows the keyboard running Build 107. The email-domain suggestion
 | Engine | Setup | Cost and privacy |
 | --- | --- | --- |
 | Apple local translation | Prepare the required language packs in **本地语言管理** on iOS 26 or later | The translation runs on the device. Language-pack downloads may need internet access. |
-| OpenAI | In **设置中心**, save a key from your own OpenAI project and grant keyboard access separately. Uses **GPT-6 Luna** | Explicit translations use the Responses API. Usage is billed or limited independently of ChatGPT subscriptions. |
-| Gemini AI | Save your own Google AI Studio key and authorize the keyboard. Uses **Gemini 4 Carbon** | Requires a paid Gemini Developer API project with Carbon access. |
+| OpenAI | In **设置中心**, save a key from your own OpenAI project and grant keyboard access separately. Defaults to **GPT-6 Luna** | Explicit translations use the Responses API. Usage is billed or limited independently of ChatGPT subscriptions. |
+| Gemini AI | Save your own Google AI Studio key and authorize the keyboard. Defaults to **Gemini 3.5 Flash-Lite** | The default has a free tier for eligible projects. Paid models require billing. |
 
 The project ships without credentials. Each cloud translation waits for the complete response from the selected API before displaying the result. The keyboard does not switch to another cloud provider on failure. [OpenAI pricing](https://openai.com/api/pricing/) · [Gemini Developer API pricing](https://ai.google.dev/gemini-api/docs/pricing)
 
 ## Try Gemini with the Free Tier
 
-**Gemini AI uses the paid Gemini 4 Carbon model.** Build 116 fixes the model to `gemini-4-carbon` and requires a billing-enabled project with access to Carbon. Use your own AI Studio key. Eligible Google Cloud credits can offset usage, and Prepay accounts must keep a positive prepaid balance. Standard rates are US$4 per million input tokens and US$20 per million output tokens, including thinking. OpenAI API billing is separate from ChatGPT subscriptions. [Gemini setup](docs/GEMINI_SETUP.en.md) · [Official pricing](https://aistudio.google.com/docs/pricing#gemini-4-carbon)
+**Gemini defaults to Gemini 3.5 Flash-Lite.** Eligible projects can use Google’s free tier. Use **刷新模型列表** in the cloud engine’s settings to list compatible text models for your key. Paid models are metered separately from any ChatGPT subscription. [Gemini setup](docs/GEMINI_SETUP.en.md) · [Google pricing](https://aistudio.google.com/docs/pricing)
 
 ## Privacy and common problems
 

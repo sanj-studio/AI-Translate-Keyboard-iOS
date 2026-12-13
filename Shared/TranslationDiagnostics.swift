@@ -61,7 +61,7 @@ struct OpenAIPerformanceDiagnostic: Codable, Sendable, Equatable {
     static func timingHeader(_ value: String?) -> [String: Double]? {
         guard let value, value.utf8.count <= 1024 else { return nil }
         // Do not store descriptions, arbitrary names, addresses or raw headers.
-        let allowed = ["total", "processing", "openai", "request", "queue", "inference", "origin", "edge", "cfedge", "cforigin"]
+        let allowed = ["total", "processing", "openai", "request", "queue", "inference", "origin", "edge", "gfet4t7", "cfedge", "cforigin"]
         var metrics: [String: Double] = [:]
         // Honor quoted descriptions so embedded separators cannot become metric names.
         let unquoted = value.replacingOccurrences(of: #""(?:\\.|[^"\\])*""#, with: "", options: .regularExpression)
@@ -166,6 +166,10 @@ public struct TranslationTimingRecord: Codable, Sendable, Equatable {
     var geminiCorrectionStatus: TranslationTraceStatus?
     var candidate: TranslationCandidateDiagnostic?
     var openAIHTTP: OpenAIHTTPDiagnostic?
+    var geminiHTTP: OpenAIHTTPDiagnostic?
+    var geminiPerformance: OpenAIPerformanceDiagnostic?
+    var cloudHTTP: OpenAIHTTPDiagnostic? { provider == .gemini ? geminiHTTP : openAIHTTP }
+    var cloudPerformance: OpenAIPerformanceDiagnostic? { provider == .gemini ? geminiPerformance : openAIPerformance }
     var openAIResponse: OpenAIResponseDiagnostic?
     var openAIPerformance: OpenAIPerformanceDiagnostic?
     var hostReplacement: HostReplacementDiagnostic?
@@ -204,21 +208,31 @@ public final class TranslationTrace: @unchecked Sendable {
     private var geminiCorrectionStatus: TranslationTraceStatus?
     private var candidate: TranslationCandidateDiagnostic?
     private var openAIHTTP: OpenAIHTTPDiagnostic?
+    private var geminiHTTP: OpenAIHTTPDiagnostic?
+    private var geminiPerformance: OpenAIPerformanceDiagnostic?
+    private var cloudPerformance: OpenAIPerformanceDiagnostic? {
+        get { provider == .gemini ? geminiPerformance : openAIPerformance }
+        set {
+            if provider == .gemini { geminiPerformance = newValue }
+            else if provider == .openAI { openAIPerformance = newValue }
+        }
+    }
+    private var isCloud: Bool { provider == .openAI || provider == .gemini }
     private var openAIResponse: OpenAIResponseDiagnostic?
     private var openAIPerformance: OpenAIPerformanceDiagnostic?
     private var hostReplacement: HostReplacementDiagnostic?
     private var openAIRequestAttempts: Int?
-    private var openAIMetricsReady = false
-    private var openAIPersistedWithoutMetrics = false
+    private var cloudMetricsReady = false
+    private var cloudPersistedWithoutMetrics = false
     public init(requestID: UUID, provider: AIProviderID, startedAt: DispatchTime = .now()) {
         self.requestID = requestID; self.provider = provider
-        openAIRequestAttempts = provider == .openAI ? 0 : nil
-        if provider == .openAI {
-            openAIPerformance = .init(build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String)
-            phases[TranslationTracePhase.userClicked.rawValue] = 0
-        }
         start = startedAt.uptimeNanoseconds
         self.startedAt = Date().addingTimeInterval(-Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000_000)
+        openAIRequestAttempts = provider == .openAI ? 0 : nil
+        if isCloud {
+            cloudPerformance = .init(build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String)
+            phases[TranslationTracePhase.userClicked.rawValue] = 0
+        }
     }
     func elapsed() -> Double { Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000 }
     public func mark(_ phase: TranslationTracePhase) { mark(phase, at: nil) }
@@ -310,36 +324,36 @@ public final class TranslationTrace: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         openAIRequestAttempts = (openAIRequestAttempts ?? 0) + 1
     }
-    func setOpenAISurface(_ surface: OpenAIPerformanceDiagnostic.Surface) {
+    func setCloudSurface(_ surface: OpenAIPerformanceDiagnostic.Surface) {
         lock.lock(); defer { lock.unlock() }
-        if openAIPerformance?.surface == nil { openAIPerformance?.surface = surface }
+        if cloudPerformance?.surface == nil { cloudPerformance?.surface = surface }
     }
-    var isOpenAIKeyboardResult: Bool {
+    var isCloudKeyboardResult: Bool {
         lock.lock(); defer { lock.unlock() }
-        return switch openAIPerformance?.surface {
+        return switch cloudPerformance?.surface {
         case .keyboardSend, .keyboardInline, .keyboardReceive: true
         default: false
         }
     }
-    func markOpenAI(_ phase: TranslationTracePhase) {
-        if provider == .openAI { mark(phase) }
+    func markCloud(_ phase: TranslationTracePhase) {
+        if isCloud { mark(phase) }
     }
     func recordOpenAIRequestTier(_ tier: String) {
         lock.lock(); defer { lock.unlock() }
         openAIPerformance?.requestedTier = tier
     }
-    func recordOpenAIHeaders(processing: String?, serverTiming: String?) {
-        guard provider == .openAI else { return }
+    func recordCloudHeaders(processing: String?, serverTiming: String?) {
+        guard isCloud else { return }
         let numeric = OpenAIPerformanceDiagnostic.milliseconds(processing)
         let timing = OpenAIPerformanceDiagnostic.timingHeader(serverTiming)
         lock.lock(); defer { lock.unlock() }
-        openAIPerformance?.processingMilliseconds = numeric
-        openAIPerformance?.serverTiming = timing
+        cloudPerformance?.processingMilliseconds = numeric
+        cloudPerformance?.serverTiming = timing
     }
-    func recordOpenAINetwork(_ network: OpenAIPerformanceDiagnostic.Network, source: String) {
+    func recordCloudNetwork(_ network: OpenAIPerformanceDiagnostic.Network, source: String) {
         lock.lock(); defer { lock.unlock() }
-        openAIPerformance?.network = network
-        openAIPerformance?.networkSource = source
+        cloudPerformance?.network = network
+        cloudPerformance?.networkSource = source
     }
     func recordOpenAIReturnedModel(_ identifier: String?) {
         guard provider == .openAI, let identifier, identifier.utf8.count <= 100,
@@ -347,17 +361,17 @@ public final class TranslationTrace: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         if safeMetadata(identifier) { openAIPerformance?.returnedModel = identifier }
     }
-    func recordOpenAIFailure(_ error: any Error) {
-        guard provider == .openAI else { return }
+    func recordCloudFailure(_ error: any Error) {
+        guard isCloud else { return }
         let type: String
         if error is CancellationError { type = "cancelled" }
         else if let typed = error as? APIProviderFailure { type = String(describing: typed) }
         else if let typed = error as? HostReplacementError { type = typed.reason.rawValue }
         else { type = "validation_or_delivery_failed" }
         lock.lock(); defer { lock.unlock() }
-        if openAIPerformance?.failure == nil { openAIPerformance?.failure = type }
+        if cloudPerformance?.failure == nil { cloudPerformance?.failure = type }
     }
-    func recordOpenAITransportFailure(_ code: URLError.Code) {
+    func recordCloudTransportFailure(_ code: URLError.Code) {
         let type: String
         switch code {
         case .timedOut: type = "timeout"
@@ -370,10 +384,10 @@ public final class TranslationTrace: @unchecked Sendable {
         default: type = "network_error"
         }
         lock.lock(); defer { lock.unlock() }
-        if openAIPerformance?.failure == nil { openAIPerformance?.failure = type }
+        if cloudPerformance?.failure == nil { cloudPerformance?.failure = type }
     }
-    func recordOpenAISystemPhases(_ timestamps: [TranslationTracePhase: Date], protocolName: String?) {
-        guard provider == .openAI else { return }
+    func recordCloudSystemPhases(_ timestamps: [TranslationTracePhase: Date], protocolName: String?) {
+        guard isCloud else { return }
         let upperBound = elapsed() + 100
         lock.lock(); defer { lock.unlock() }
         for (phase, date) in timestamps {
@@ -383,14 +397,15 @@ public final class TranslationTrace: @unchecked Sendable {
             if offset.isFinite && offset >= 0 && offset <= upperBound { phases[phase.rawValue] = offset }
         }
         if let protocolName, ["h2", "h3", "http/1.1", "http/1.0", "h2c"].contains(protocolName) {
-            openAIPerformance?.httpProtocol = protocolName
+            cloudPerformance?.httpProtocol = protocolName
         }
     }
-    func recordOpenAIHTTP(_ value: OpenAIHTTPDiagnostic, requestStarted: Date?,
+    func recordCloudHTTP(_ value: OpenAIHTTPDiagnostic, requestStarted: Date?,
                           requestSent: Date?, responseStarted: Date?) {
-        guard provider == .openAI else { return }
+        guard isCloud else { return }
         lock.lock(); defer { lock.unlock() }
-        openAIHTTP = value
+        if provider == .gemini { geminiHTTP = value }
+        else { openAIHTTP = value }
         for (phase, date) in [(TranslationTracePhase.httpRequestStarted, requestStarted),
                               (.httpRequestSent, requestSent), (.httpResponseStarted, responseStarted)] {
             if let date {
@@ -399,27 +414,27 @@ public final class TranslationTrace: @unchecked Sendable {
             }
         }
     }
-    func openAIMetricsCollected() {
+    func cloudMetricsCollected() {
         lock.lock()
-        openAIMetricsReady = true
+        cloudMetricsReady = true
         lock.unlock()
-        publishLateOpenAIMetrics()
+        publishLateCloudMetrics()
     }
 
-    func openAIPersistenceQueued(_ record: TranslationTimingRecord) {
-        guard record.provider == .openAI, record.openAIHTTP == nil else { return }
+    func cloudPersistenceQueued(_ record: TranslationTimingRecord) {
+        guard isCloud, record.cloudHTTP == nil else { return }
         lock.lock()
-        openAIPersistedWithoutMetrics = true
+        cloudPersistedWithoutMetrics = true
         lock.unlock()
-        publishLateOpenAIMetrics()
+        publishLateCloudMetrics()
     }
 
-    private func publishLateOpenAIMetrics() {
+    private func publishLateCloudMetrics() {
         lock.lock()
-        let shouldPublish = openAIMetricsReady && openAIPersistedWithoutMetrics
-        if shouldPublish { openAIPersistedWithoutMetrics = false }
+        let shouldPublish = cloudMetricsReady && cloudPersistedWithoutMetrics
+        if shouldPublish { cloudPersistedWithoutMetrics = false }
         lock.unlock()
-        if shouldPublish { TranslationDiagnostics.mergeLateOpenAINetwork(finish(status: .succeeded)) }
+        if shouldPublish { TranslationDiagnostics.mergeLateCloudNetwork(finish(status: .succeeded)) }
     }
 
     func recordOpenAIResponse(_ value: OpenAIResponseDiagnostic, status: String? = nil) {
@@ -448,24 +463,26 @@ public final class TranslationTrace: @unchecked Sendable {
                                        requestedParameters: requested, reportedParameters: reported, appleLocal: appleLocal,
                                        geminiUsage: legacyUsage, geminiUsageMetadata: geminiUsageMetadata, geminiSurface: geminiSurface,
                                        geminiCorrectionStatus: correction, candidate: candidate, openAIHTTP: openAIHTTP,
+                                       geminiHTTP: geminiHTTP, geminiPerformance: geminiPerformance,
                                        openAIResponse: openAIResponse, openAIPerformance: openAIPerformance,
                                        hostReplacement: hostReplacement, openAIRequestAttempts: openAIRequestAttempts)
     }
 }
 public enum TranslationDiagnostics {
-    private static let openAIWrites = DispatchQueue(label: "aict.openai.diagnostics", qos: .utility)
+    private static let cloudWrites = DispatchQueue(label: "aict.cloud.diagnostics", qos: .utility)
     static func persist(_ record: TranslationTimingRecord, trace: TranslationTrace? = nil) {
-        if record.provider == .openAI {
-            openAIWrites.async { try? save(record) }
-            trace?.openAIPersistenceQueued(record)
+        if record.provider == .openAI || record.provider == .gemini {
+            if record.provider == .openAI { cloudWrites.async { try? save(record) } }
+            else { try? save(record) }
+            trace?.cloudPersistenceQueued(record)
         } else { try? save(record) }
     }
 
     // URLSession can report transaction metrics after the stream already
     // produced a verified result. Merge only network fields, with no new row
     // and no changes to the terminal status or end-to-end measurement.
-    static func mergeLateOpenAINetwork(_ metrics: TranslationTimingRecord) {
-        openAIWrites.async {
+    static func mergeLateCloudNetwork(_ metrics: TranslationTimingRecord) {
+        cloudWrites.async {
             guard let store = try? SharedStore.live() else { return }
             try? mergeOpenAINetwork(metrics, store: store)
         }
@@ -479,13 +496,20 @@ public enum TranslationDiagnostics {
         try withLock(store: store) {
             var records = try loadUnlocked(store: store)
             guard let index = records.firstIndex(where: {
-                $0.requestID == metrics.requestID && $0.provider == .openAI
+                $0.requestID == metrics.requestID && $0.provider == metrics.provider
             }) else { return }
-            records[index].openAIHTTP = metrics.openAIHTTP
+            if metrics.provider == .gemini {
+                records[index].geminiHTTP = metrics.geminiHTTP
+                records[index].geminiPerformance?.httpProtocol = metrics.geminiPerformance?.httpProtocol
+                records[index].geminiPerformance?.network = metrics.geminiPerformance?.network
+                records[index].geminiPerformance?.networkSource = metrics.geminiPerformance?.networkSource
+            } else {
+                records[index].openAIHTTP = metrics.openAIHTTP
+                records[index].openAIPerformance?.httpProtocol = metrics.openAIPerformance?.httpProtocol
+                records[index].openAIPerformance?.network = metrics.openAIPerformance?.network
+                records[index].openAIPerformance?.networkSource = metrics.openAIPerformance?.networkSource
+            }
             records[index].connectionMilliseconds = metrics.connectionMilliseconds
-            records[index].openAIPerformance?.httpProtocol = metrics.openAIPerformance?.httpProtocol
-            records[index].openAIPerformance?.network = metrics.openAIPerformance?.network
-            records[index].openAIPerformance?.networkSource = metrics.openAIPerformance?.networkSource
             for phase in networkPhases {
                 records[index].elapsedMilliseconds[phase.rawValue] = metrics.elapsedMilliseconds[phase.rawValue]
             }
@@ -496,7 +520,8 @@ public enum TranslationDiagnostics {
     public static func save(_ record: TranslationTimingRecord, store: SharedStore? = nil) throws {
         let store = try store ?? SharedStore.live()
         try withLock(store: store) {
-            if record.provider == .openAI, let cutoff = try? Data(contentsOf: clearURL(store)),
+            if record.provider == .openAI || record.provider == .gemini,
+               let cutoff = try? Data(contentsOf: clearURL(store, provider: record.provider)),
                let time = try? JSONDecoder().decode(Date.self, from: cutoff),
                (record.startedAt ?? record.recordedAt) <= time { return }
             var records = try loadUnlocked(store: store)
@@ -509,15 +534,18 @@ public enum TranslationDiagnostics {
         let store = try store ?? SharedStore.live()
         return try withLock(store: store) { try loadUnlocked(store: store).filter { Date().timeIntervalSince($0.recordedAt) <= 86_400 } }
     }
-    private static func clearURL(_ store: SharedStore) -> URL {
-        store.directory.appendingPathComponent("openai-diagnostics-cleared.json")
+    private static func clearURL(_ store: SharedStore, provider: AIProviderID) -> URL {
+        store.directory.appendingPathComponent(provider == .gemini
+            ? "gemini-diagnostics-cleared.json" : "openai-diagnostics-cleared.json")
     }
-    static func clearOpenAI(store: SharedStore? = nil) throws {
+    static func clearOpenAI(store: SharedStore? = nil) throws { try clearCloud(.openAI, store: store) }
+
+    static func clearCloud(_ provider: AIProviderID, store: SharedStore? = nil) throws {
         let store = try store ?? SharedStore.live()
         try withLock(store: store) {
-            let remaining = try loadUnlocked(store: store).filter { $0.provider != .openAI }
+            let remaining = try loadUnlocked(store: store).filter { $0.provider != provider }
             let data = try JSONEncoder().encode(Date())
-            try localWrite(data, to: clearURL(store))
+            try localWrite(data, to: clearURL(store, provider: provider))
             try saveUnlocked(remaining, store: store)
         }
     }
@@ -639,7 +667,7 @@ enum OpenAIDiagnosticTimeline {
         .init(title: "系统建连（含 TLS）", start: .connectStarted, end: .connectEnded),
         .init(title: "请求上传", start: .httpRequestStarted, end: .httpRequestSent),
         .init(title: "上传完成 → 等待 HTTP 首字节", start: .httpRequestSent, end: .httpResponseStarted),
-        .init(title: "HTTP 响应正文接收", start: .headersReceived, end: .responseCompleted),
+        .init(title: "HTTP 响应正文接收", start: .httpResponseStarted, end: .responseCompleted),
         .init(title: "完整响应 → 译文解析与校验", start: .responseCompleted, end: .translationValidated),
         .init(title: "本地输入与凭证准备", start: .userClicked, end: .networkStarted),
         .init(title: "校验结束 → 交给键盘", start: .translationValidated, end: .keyboardDelivered),
@@ -674,11 +702,11 @@ enum OpenAIDiagnosticTimeline {
         return "输入校验／凭证准备"
     }
 
-    static func export(_ records: [TranslationTimingRecord]) throws -> Data {
-        let result = records.filter { $0.provider == .openAI }.suffix(20).map { record -> [String: Any] in
-            let info = record.openAIPerformance
+    static func export(_ records: [TranslationTimingRecord], provider: AIProviderID = .openAI) throws -> Data {
+        let result = records.filter { $0.provider == provider }.suffix(20).map { record -> [String: Any] in
+            let info = record.cloudPerformance
             let response = record.openAIResponse
-            let http = record.openAIHTTP
+            let http = record.cloudHTTP
             let notProvided = "NOT_PROVIDED"
             let na = "N/A"
             func provided(_ value: Any?) -> Any { value ?? notProvided }
@@ -692,7 +720,8 @@ enum OpenAIDiagnosticTimeline {
                 return (interval.id, value)
             })
             let requestID = record.serviceRequestID.flatMap {
-                $0.range(of: #"^req_[A-Za-z0-9_-]{1,100}$"#, options: .regularExpression) != nil ? $0 : nil
+                let pattern = provider == .gemini ? #"^[A-Za-z0-9_-]{1,150}$"# : #"^req_[A-Za-z0-9_-]{1,100}$"#
+                return $0.range(of: pattern, options: .regularExpression) != nil ? $0 : nil
             }
             let diagnostics: [String: Any] = [
                 "requestedModel": provided(record.modelID),
@@ -700,21 +729,21 @@ enum OpenAIDiagnosticTimeline {
                 "responseStatus": provided(info?.responseStatus),
                 "requestedServiceTier": provided(info?.requestedTier),
                 "returnedServiceTier": provided(response?.serviceTier),
-                "inputTokens": provided(response?.inputTokens),
-                "outputTokens": provided(response?.outputTokens),
-                "reasoningTokens": provided(response?.reasoningTokens),
+                "inputTokens": provided(response?.inputTokens ?? record.geminiUsageMetadata?.prompt),
+                "outputTokens": provided(response?.outputTokens ?? record.geminiUsageMetadata?.output),
+                "reasoningTokens": provided(response?.reasoningTokens ?? record.geminiUsageMetadata?.thinking),
                 "openai-processing-ms": provided(info?.processingMilliseconds),
                 "server-timing-ms": provided(info?.serverTiming),
                 "httpStatus": provided(record.httpStatus),
                 "x-request-id": provided(requestID)
             ]
             return [
-                "build": provided(info?.build), "traceID": record.requestID.uuidString,
+                "build": provided(info?.build), "provider": provider.rawValue, "traceID": record.requestID.uuidString,
                 "timestamp": ISO8601DateFormatter().string(from: record.startedAt ?? record.recordedAt),
                 "surface": provided(info?.surface?.rawValue), "status": record.status.rawValue,
                 "networkType": system(info?.network?.rawValue), "networkSource": system(info?.networkSource),
                 "httpProtocol": system(info?.httpProtocol), "connectionReused": system(http?.connectionReused),
-                "httpTransactions": system(http?.transactionCount), "apiAttempts": provided(record.openAIRequestAttempts),
+                "httpTransactions": system(http?.transactionCount), "apiAttempts": provided(record.openAIRequestAttempts ?? record.geminiUsageMetadata?.attempts),
                 "hostReplacementAttempts": provided(record.hostReplacement?.attempts),
                 "hostReplacementFailure": provided(record.hostReplacement?.reason?.rawValue),
                 "errorType": provided(info?.failure), "failureStage": provided(failureStage(record)),

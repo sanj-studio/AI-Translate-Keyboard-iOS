@@ -252,8 +252,37 @@ struct SettingsView: View {
         }
         return result
     }
-    @ViewBuilder
-    private func timingRow(_ label: String, _ milliseconds: Double?) -> some View {
+    @ViewBuilder private func cloudModelRows(_ provider: AIProviderID, configured: Bool) -> some View {
+        let selected = model.settings.providerConfigurations[provider.rawValue]?.selectedModelID
+        let active = APITranslationProvider.resolvedModel(for: provider, selected: selected)
+        let options = model.cloudModels[provider] ?? []
+        let mayRefresh = configured && !model.refreshingCloudModels.contains(provider)
+        LabeledContent("当前模型", value: active ?? "未配置")
+        if !options.isEmpty || selected != nil {
+            Picker("翻译模型", selection: Binding(
+                get: { selected ?? "" },
+                set: { model.chooseCloudModel($0.isEmpty ? nil : $0, for: provider) }
+            )) {
+                Text("使用推荐模型").tag("")
+                if let selected, !options.contains(selected) { Text(selected).tag(selected) }
+                ForEach(options, id: \.self) { Text($0).tag($0) }
+            }
+        }
+        Button {
+            Task { await model.refreshCloudModels(provider) }
+        } label: {
+            Label("刷新模型列表", systemImage: "arrow.clockwise")
+        }
+        .disabled(!mayRefresh)
+        if model.refreshingCloudModels.contains(provider) { ProgressView() }
+        else if let error = model.cloudModelErrors[provider] {
+            Text(error).font(.footnote).foregroundStyle(.red)
+        } else if model.cloudModels[provider]?.isEmpty == true {
+            Text("当前 Key 的目录中没有兼容的文字模型。").font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder private func timingRow(_ label: String, _ milliseconds: Double?) -> some View {
         if let milliseconds, milliseconds.isFinite, milliseconds >= 0 {
             LabeledContent(label, value: milliseconds.formatted(.number.precision(.fractionLength(1))) + " ms")
         }
@@ -325,7 +354,7 @@ struct SettingsView: View {
                 }
                 if model.settings.selectedProvider == .gemini {
                     Section("Gemini AI") {
-                        LabeledContent("模型", value: "Gemini 4 Carbon")
+                        cloudModelRows(.gemini, configured: model.geminiKeyConfigured)
                         LabeledContent("API Key", value: model.geminiKeyConfigured ? "已保存" : "未配置")
                         Link("在 Google AI Studio 创建 Key", destination: URL(string: "https://aistudio.google.com/api-keys")!)
                         SecureField("输入 Google AI Studio API Key", text: $geminiKey)
@@ -370,7 +399,7 @@ struct SettingsView: View {
                         }
                         .disabled(model.openAIBusy || openAIKey.isEmpty)
                         .accessibilityIdentifier("settings.saveOpenAIKey")
-                        LabeledContent("模型", value: "GPT-6 Luna")
+                        cloudModelRows(.openAI, configured: model.openAIKeyConfigured)
                         Button {
                             Task { await model.testOpenAIConnection() }
                         } label: {
@@ -423,7 +452,8 @@ struct SettingsView: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Section("最近翻译耗时") {
-                    NavigationLink("API 诊断详情") { OpenAIDiagnosticDetailsView() }
+                    NavigationLink("OpenAI API 诊断详情") { OpenAIDiagnosticDetailsView() }
+                    NavigationLink("Gemini API 诊断详情") { OpenAIDiagnosticDetailsView(provider: .gemini) }
                         .accessibilityIdentifier("settings.openAIDiagnostics")
                     if let record = model.timingRecords.last(where: { $0.status == .succeeded && $0.availableMilliseconds != nil }) {
                         timingRow("点击到完整译文可用", record.availableMilliseconds)
@@ -580,6 +610,7 @@ struct OtherTranslationLanguageView: View {
 }
 
 private struct OpenAIDiagnosticDetailsView: View {
+    var provider: AIProviderID = .openAI
     @Environment(\.scenePhase) private var scenePhase
     @State private var records: [TranslationTimingRecord] = []
     @State private var loaded = false
@@ -588,8 +619,8 @@ private struct OpenAIDiagnosticDetailsView: View {
 
     var body: some View {
         List {
-            Section("最近 20 笔 OpenAI 诊断记录") {
-                if loaded && records.isEmpty { Text("暂无 OpenAI 记录。").foregroundStyle(.secondary) }
+            Section("最近 20 笔 \(provider.displayName) 诊断记录") {
+                if loaded && records.isEmpty { Text("暂无 \(provider.displayName) 记录。").foregroundStyle(.secondary) }
                 if !loaded { ProgressView() }
                 ForEach(records, id: \.requestID) { record in
                     DisclosureGroup {
@@ -597,7 +628,7 @@ private struct OpenAIDiagnosticDetailsView: View {
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(record.recordedAt.formatted(date: .abbreviated, time: .standard))
-                            Text("\(record.openAIPerformance?.surface?.rawValue ?? "入口 N/A") · \(status(record)) · \(milliseconds(record.finishedMilliseconds))")
+                            Text("\(record.cloudPerformance?.surface?.rawValue ?? record.geminiSurface ?? "入口 N/A") · \(status(record)) · \(milliseconds(record.finishedMilliseconds))")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
@@ -622,7 +653,7 @@ private struct OpenAIDiagnosticDetailsView: View {
             if phase == .active { Task { await load() } }
         }
         .refreshable { await load() }
-        .confirmationDialog("清除 OpenAI 诊断记录？", isPresented: $confirmingClear, titleVisibility: .visible) {
+        .confirmationDialog("清除 \(provider.displayName) 诊断记录？", isPresented: $confirmingClear, titleVisibility: .visible) {
             Button("清除诊断记录", role: .destructive) { clearLog() }
         }
     }
@@ -641,9 +672,9 @@ private struct OpenAIDiagnosticDetailsView: View {
     }
 
     @ViewBuilder private func detail(_ record: TranslationTimingRecord) -> some View {
-        let details = record.openAIPerformance
+        let details = record.cloudPerformance
         let response = record.openAIResponse
-        let http = record.openAIHTTP
+        let http = record.cloudHTTP
         let missing = "NOT_PROVIDED"
         if let longest = OpenAIDiagnosticTimeline.longest(record) {
             LabeledContent(longest.title, value: milliseconds(longest.ms))
@@ -656,9 +687,11 @@ private struct OpenAIDiagnosticDetailsView: View {
         LabeledContent("请求模型", value: record.modelID ?? missing)
         LabeledContent("实际模型", value: details?.returnedModel ?? missing)
         LabeledContent("API 完成状态", value: details?.responseStatus ?? missing)
-        LabeledContent("请求服务层", value: details?.requestedTier ?? missing)
-        LabeledContent("实际服务层", value: response?.serviceTier ?? missing)
-        LabeledContent("openai-processing-ms", value: details?.processingMilliseconds.map { milliseconds($0) } ?? missing)
+        if provider == .openAI {
+            LabeledContent("请求服务层", value: details?.requestedTier ?? missing)
+            LabeledContent("实际服务层", value: response?.serviceTier ?? missing)
+            LabeledContent("openai-processing-ms", value: details?.processingMilliseconds.map { milliseconds($0) } ?? missing)
+        }
         if let server = details?.serverTiming {
             ForEach(server.keys.sorted(), id: \.self) { key in
                 LabeledContent("服务端报告 · \(key)", value: milliseconds(server[key]))
@@ -671,10 +704,10 @@ private struct OpenAIDiagnosticDetailsView: View {
         LabeledContent("HTTP 协议", value: details?.httpProtocol ?? "N/A")
         LabeledContent("连接", value: http?.connectionReused.map { $0 ? "复用" : "新建" } ?? "N/A")
         LabeledContent("HTTP transaction 数", value: (http?.transactionCount).mapNumber ?? "N/A")
-        LabeledContent("API 请求次数", value: record.openAIRequestAttempts.mapNumber ?? missing)
-        LabeledContent("输入 Token", value: response?.inputTokens.mapNumber ?? missing)
-        LabeledContent("输出 Token", value: response?.outputTokens.mapNumber ?? missing)
-        LabeledContent("推理 Token", value: response?.reasoningTokens.mapNumber ?? missing)
+        LabeledContent("API 请求次数", value: (record.openAIRequestAttempts ?? record.geminiUsageMetadata?.attempts).mapNumber ?? missing)
+        LabeledContent("输入 Token", value: (response?.inputTokens ?? record.geminiUsageMetadata?.prompt).mapNumber ?? missing)
+        LabeledContent("输出 Token", value: (response?.outputTokens ?? record.geminiUsageMetadata?.output).mapNumber ?? missing)
+        LabeledContent("推理 Token", value: (response?.reasoningTokens ?? record.geminiUsageMetadata?.thinking).mapNumber ?? missing)
         if let stage = OpenAIDiagnosticTimeline.failureStage(record) {
             LabeledContent("最后已知阶段", value: stage)
             LabeledContent("错误类型", value: details?.failure ?? record.hostReplacement?.reason?.rawValue ?? missing)
@@ -695,8 +728,9 @@ private struct OpenAIDiagnosticDetailsView: View {
     }
 
     private func load() async {
+        let provider = provider
         let read = await Task.detached(priority: .utility) {
-            try? TranslationDiagnostics.recent().filter { $0.provider == .openAI }.suffix(20).reversed()
+            try? TranslationDiagnostics.recent().filter { $0.provider == provider }.suffix(20).reversed()
         }.value
         guard !Task.isCancelled else { return }
         if let read { records = Array(read) }
@@ -706,9 +740,10 @@ private struct OpenAIDiagnosticDetailsView: View {
 
     private func copyLog() {
         let snapshot = records
+        let provider = provider
         Task {
             let json = await Task.detached(priority: .utility) {
-                (try? OpenAIDiagnosticTimeline.export(Array(snapshot.reversed()))).map { String(decoding: $0, as: UTF8.self) }
+                (try? OpenAIDiagnosticTimeline.export(Array(snapshot.reversed()), provider: provider)).map { String(decoding: $0, as: UTF8.self) }
             }.value
             guard let json else { statusMessage = "无法生成诊断日志。"; return }
             UIPasteboard.general.setItems([["public.utf8-plain-text": json]], options: [.localOnly: true])
@@ -717,11 +752,12 @@ private struct OpenAIDiagnosticDetailsView: View {
     }
 
     private func clearLog() {
+        let provider = provider
         Task {
             do {
-                try await Task.detached(priority: .utility) { try TranslationDiagnostics.clearOpenAI() }.value
+                try await Task.detached(priority: .utility) { try TranslationDiagnostics.clearCloud(provider) }.value
                 await load()
-                statusMessage = "OpenAI 诊断记录已清除。"
+                statusMessage = "\(provider.displayName) 诊断记录已清除。"
             } catch { statusMessage = "清除诊断记录失败。" }
         }
     }
