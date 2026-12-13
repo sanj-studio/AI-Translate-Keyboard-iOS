@@ -357,10 +357,17 @@ public struct APITranslationProvider: TranslationProvider {
         }
     }
 
+    static func effectiveModel(for input: TranslationRequest) -> String {
+        if let override = input.modelOverride?.trimmingCharacters(in: .whitespacesAndNewlines), !override.isEmpty {
+            return override
+        }
+        return input.settings.providerConfiguration.modelID
+    }
+
     public func makeRequest(_ input: TranslationRequest) throws -> URLRequest {
         try Self.validateCredential(credential)
         guard input.settings.selectedProvider == provider else { throw TranslationFailure.wrongRequest }
-        let model = input.settings.providerConfiguration.modelID
+        let model = Self.effectiveModel(for: input)
         let effort = try Self.modelProfile(model, for: provider)
         let url: URL
         let body: [String: Any]
@@ -394,7 +401,7 @@ public struct APITranslationProvider: TranslationProvider {
         try input.validate()
         try Task.checkCancellation()
         let request = try makeRequest(input)
-        let model = input.settings.providerConfiguration.modelID
+        let model = Self.effectiveModel(for: input)
         let effort = try Self.modelProfile(model, for: provider)
         trace?.modelParameters(.init(reasoningEffort: effort.lowercased(), verbosity: nil))
         trace?.markCloud(.requestBodyReady)

@@ -325,4 +325,27 @@ import Testing
             #expect(model.sourceText == source)
         }
     }
+    @Test func refineWithGeminiUsesHydrogenOverrideAndReplacesTranslation() async throws {
+        let f = Fixture(), gate = Gate()
+        f.now = Date()
+        f.settings.selectedProvider = .gemini
+        let model = try prepared(f, gate, text: "สวัสดีครับ")
+        #expect(model.canRefineWithGemini)
+        model.translate()
+        await settle { gate.requests.count == 1 }
+        #expect(gate.requests[0].modelOverride == nil)
+        try gate.reply("你好（初译）")
+        await settle { !model.working }
+        #expect(model.translatedText == "你好（初译）")
+
+        model.refineWithGemini()
+        await settle { gate.requests.count == 2 }
+        #expect(model.refining)
+        #expect(gate.requests[1].modelOverride == RecentReplyCoordinator.refineModelID)
+        #expect(gate.requests[1].settings.providerConfiguration.modelID == "gemini-3.5-flash-lite")
+        try gate.reply("您好（精译）")
+        await settle { !model.working }
+        #expect(!model.refining)
+        #expect(model.translatedText == "您好（精译）")
+    }
 }

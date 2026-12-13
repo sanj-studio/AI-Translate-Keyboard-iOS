@@ -293,4 +293,74 @@ struct APITranslationProviderTests {
         await #expect(throws: APIProviderFailure.malformedResponse) { try await api.translate(input) }
         #expect(await probe.count() == 1)
     }
+
+    @Test func modelOverrideRoutesToHydrogenLowWithoutMutatingDefaultSettings() async throws {
+        var settings = TranslationSettings()
+        settings.selectedProvider = .gemini
+        settings.target = .thai
+        let baseRequest = try TranslationRequest(source: "明天见", settings: settings)
+        let overrideRequest = try TranslationRequest(source: "明天见", settings: settings, modelOverride: "gemini-4-hydrogen")
+        #expect(baseRequest.settings.providerConfiguration.modelID == "gemini-3.5-flash-lite")
+        #expect(overrideRequest.settings.providerConfiguration.modelID == "gemini-3.5-flash-lite")
+
+        let probe = APIRequestProbe()
+        let wire = APIWireFixture(probe: probe, status: 200, body: try JSONSerialization.data(withJSONObject: gemini("พรุ่งนี้เจอกัน")))
+        let api = APITranslationProvider(provider: .gemini, credential: offlineKey, transport: wire)
+        let result = try await api.translate(overrideRequest)
+        #expect(result.text == "พรุ่งนี้เจอกัน")
+        let req = try #require(await probe.last())
+        #expect(req.url?.path.hasSuffix("/gemini-4-hydrogen:generateContent") == true)
+        let httpBody = try #require(req.httpBody)
+        let body = try #require(try JSONSerialization.jsonObject(with: httpBody) as? [String: Any])
+        let config = try #require(body["generationConfig"] as? [String: Any])
+        #expect((config["thinkingConfig"] as? [String: String])?["thinkingLevel"] == "LOW")
+        #expect(config["temperature"] == nil)
+    }
+
+    @Test func shortPhraseLRUCacheEnforcesLengthCapKeyIsolationAndEviction() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("short-cache-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fileURL = dir.appendingPathComponent("short-phrase-cache.json")
+        let cache = try ShortPhraseTranslationCache(fileURL: fileURL, maxEntries: 300)
+
+        var zhToTh = TranslationSettings()
+        zhToTh.selectedProvider = .gemini
+        zhToTh.source = .chinese
+        zhToTh.target = .thai
+        zhToTh.tone = .natural
+
+        var thToZh = TranslationSettings()
+        thToZh.selectedProvider = .gemini
+        thToZh.source = .thai
+        thToZh.target = .chinese
+        thToZh.tone = .natural
+
+        let longText = String(repeating: "a", count: 51)
+        let maxText = String(repeating: "b", count: 50)
+        #expect(ShortPhraseTranslationCache.cacheKey(for: try TranslationRequest(source: longText, settings: zhToTh), actualModel: "gemini-3.5-flash-lite") == nil)
+        let maxKey = try #require(ShortPhraseTranslationCache.cacheKey(for: try TranslationRequest(source: maxText, settings: zhToTh), actualModel: "gemini-3.5-flash-lite"))
+
+        let flashKey = try #require(ShortPhraseTranslationCache.cacheKey(for: try TranslationRequest(source: "你好", settings: zhToTh), actualModel: "gemini-3.5-flash-lite"))
+        let hydrogenKey = try #require(ShortPhraseTranslationCache.cacheKey(for: try TranslationRequest(source: "你好", settings: zhToTh, modelOverride: "gemini-4-hydrogen"), actualModel: "gemini-4-hydrogen"))
+        let reverseKey = try #require(ShortPhraseTranslationCache.cacheKey(for: try TranslationRequest(source: "你好", settings: thToZh), actualModel: "gemini-3.5-flash-lite"))
+        #expect(flashKey != hydrogenKey && flashKey != reverseKey)
+
+        cache.insert(key: maxKey, translatedText: "MAX50")
+        cache.insert(key: flashKey, translatedText: "สวัสดี-flash")
+        cache.insert(key: hydrogenKey, translatedText: "สวัสดี-hydrogen")
+        #expect(cache.lookup(key: flashKey) == "สวัสดี-flash")
+        #expect(cache.lookup(key: hydrogenKey) == "สวัสดี-hydrogen")
+        #expect(cache.lookup(key: reverseKey) == nil)
+
+        // Fill up to 305 entries; touching flashKey should keep it alive while oldest entries are evicted.
+        for i in 0..<303 {
+            let k = ShortPhraseCacheKey(provider: "gemini", modelID: "gemini-3.5-flash-lite", sourceCode: "zh-Hans", targetCode: "th", tone: "natural", sourceText: "item-\(i)")
+            cache.insert(key: k, translatedText: "out-\(i)")
+            if i == 150 { _ = cache.lookup(key: flashKey) }
+        }
+        let reloaded = try ShortPhraseTranslationCache(fileURL: fileURL, maxEntries: 300)
+        #expect(reloaded.entryCount() == 300)
+        #expect(reloaded.lookup(key: maxKey) == nil)
+        #expect(reloaded.lookup(key: flashKey) == "สวัสดี-flash")
+    }
 }

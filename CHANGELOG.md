@@ -1,5 +1,11 @@
 # 更新记录
 
+## 0.8.4（Build 120）
+
+- 键盘「接收翻译」界面在「粘贴」按钮左侧新增紧凑「精译」按钮，支持在不修改默认模型的前提下使用 `gemini-4-hydrogen`（`LOW`）重译当前接收原文。
+- `TranslationRequest` 新增 `modelOverride` 支持，优先路由至指定模型并沿用其配置档位。
+- 在 App Group 共享目录实现上限 300 条、50 字符以内的跨语种共享短句 JSON LRU 缓存，Key 严格区分引擎、实际模型、源/目标语种、语气与原文，命中时刷新 LRU 顺序并记录脱敏诊断耗时。
+
 ## 0.8.4（Build 119）
 
 - 恢复 Build 117 原版 `AppIcon` 图标资源（`App/Assets.xcassets/AppIcon.appiconset/AppIcon.png`），保持 Build 118 全部 Gemini 翻译与校验优化不变。

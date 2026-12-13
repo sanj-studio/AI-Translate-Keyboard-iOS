@@ -237,10 +237,12 @@ public struct TranslationRequest: Codable, Equatable, Sendable, Identifiable {
     public let capture: TextSnapshot?
     /// Optional for backwards-compatible mailboxes; ordinary keyboard prompts stay unchanged.
     public let sourceIsOCR: Bool?
-    public init(source: String, settings: TranslationSettings, capture: TextSnapshot? = nil, now: Date = Date(), sourceIsOCR: Bool? = nil) throws {
+    /// Optional per-request model override without mutating saved default settings.
+    public let modelOverride: String?
+    public init(source: String, settings: TranslationSettings, capture: TextSnapshot? = nil, now: Date = Date(), sourceIsOCR: Bool? = nil, modelOverride: String? = nil) throws {
         guard !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw TranslationFailure.emptyInput }
         guard source.count <= Self.maxCharacters else { throw TranslationFailure.tooLong }
-        self.id = UUID(); self.createdAt = now; self.source = source; self.settings = try settings.validated(); self.capture = capture; self.sourceIsOCR = sourceIsOCR
+        self.id = UUID(); self.createdAt = now; self.source = source; self.settings = try settings.validated(); self.capture = capture; self.sourceIsOCR = sourceIsOCR; self.modelOverride = modelOverride
     }
     public func validate(now: Date = Date()) throws {
         guard now.timeIntervalSince(createdAt) >= -30, now.timeIntervalSince(createdAt) < Self.lifetime else { throw TranslationFailure.expired }

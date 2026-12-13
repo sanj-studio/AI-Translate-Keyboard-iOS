@@ -22,11 +22,13 @@ public enum RecentPasteFailure: Sendable {
 @MainActor @Observable final class RecentReplyCoordinator {
     static let lifetime: TimeInterval = 600
     static let maximumDisplayCharacters = 100_000
+    static let refineModelID = "gemini-4-hydrogen"
     private(set) var sourceText = ""
     private(set) var translatedText = ""
     var notice = "请先复制文字消息，再点“粘贴消息”。粘贴按钮不可用时，剪贴板可能为空或非文本。"
     let candidates = TranslationCandidateSession()
     private(set) var working = false
+    private(set) var refining = false
     private(set) var pasting = false
     private(set) var direction = TranslationSettings().receiveSettings
     private(set) var requestID: UUID?
@@ -66,6 +68,9 @@ public enum RecentPasteFailure: Sendable {
     var canRetranslate: Bool {
         active && sourceState == .confirmed && fullAccess() && current && !working && !pasting && !tooLong && !sourceText.isEmpty
     }
+    var canRefineWithGemini: Bool {
+        canRetranslate && direction.selectedProvider == .gemini
+    }
     func activate() { active = true; reload() }
     func exportPayload() -> KeyboardRecentPayload? {
         // Preserving an old source is different from authorizing translation.
@@ -94,7 +99,7 @@ public enum RecentPasteFailure: Sendable {
     /// document's protected continuation on disk.
     func resetForSessionChange() {
         nativePasteEpoch = UUID()
-        cancel(); pasteToken = nil; pasting = false; revision = UUID(); pastedAt = nil
+        cancel(); pasteToken = nil; pasting = false; refining = false; revision = UUID(); pastedAt = nil
         sourceText = ""; translatedText = ""; requestID = nil; sourceState = .none
     }
     func applyReceiveSettings(_ settings: TranslationSettings) {
@@ -207,31 +212,38 @@ public enum RecentPasteFailure: Sendable {
     }
     func clear() {
         nativePasteEpoch = UUID()
-        cancel(); pasteToken = nil; pasting = false; revision = UUID(); pastedAt = nil
+        cancel(); pasteToken = nil; pasting = false; refining = false; revision = UUID(); pastedAt = nil
         sourceText = ""; translatedText = ""; requestID = nil; sourceState = .none; notice = "暂无消息。请复制文字后点“粘贴消息”。"
         onEvent?(.cleared)
     }
     func cancel() {
         let wasWorking = working
-        run = nil; working = false
+        run = nil; working = false; refining = false
         candidates.cancel()
         if wasWorking { notice = "翻译已取消，原文保留。已提交的请求无法撤回，不会显示迟到结果。" }
     }
-    func retranslate() {
+    func retranslate(modelOverride: String? = nil) {
         let clickedAt = DispatchTime.now()
         reload(); guard canRetranslate else { return }
-        translatedText = ""; translate(startedAt: clickedAt)
+        refining = modelOverride != nil
+        translatedText = ""; translate(startedAt: clickedAt, modelOverride: modelOverride)
     }
-    func translate(startedAt: DispatchTime = .now()) {
-        reload(); guard canTranslate, scopeIsCurrent?() != false else { return }
+    func refineWithGemini() {
+        let clickedAt = DispatchTime.now()
+        reload(); guard canRefineWithGemini else { return }
+        refining = true
+        translatedText = ""; translate(startedAt: clickedAt, modelOverride: Self.refineModelID)
+    }
+    func translate(startedAt: DispatchTime = .now(), modelOverride: String? = nil) {
+        reload(); guard canTranslate, scopeIsCurrent?() != false else { refining = false; return }
         do {
             guard direction.allowsSelectedProviderOnKeyboard else {
                 throw TranslationFailure.unavailable("请在主 App 允许所选翻译引擎在键盘使用。原文保留。")
             }
-            let request = try TranslationRequest(source: sourceText, settings: direction, now: now(), sourceIsOCR: false)
+            let request = try TranslationRequest(source: sourceText, settings: direction, now: now(), sourceIsOCR: false, modelOverride: modelOverride)
             let id = UUID(), sourceRevision = revision
-            run = id; working = true; requestID = request.id; translatedText = ""
-            notice = "翻译中；结果仅在键盘内显示。"
+            run = id; working = true; refining = modelOverride != nil; requestID = request.id; translatedText = ""
+            notice = refining ? "精译中；结果仅在键盘内显示。" : "翻译中；结果仅在键盘内显示。"
             onEvent?(.translationStarted)
             let primary: TranslationCandidateSession.Generate?
             if let translateRequest {
@@ -248,7 +260,7 @@ public enum RecentPasteFailure: Sendable {
                 return true
             }, finish: { [weak self] outcome in
                 guard let self, self.run == id else { return }
-                self.run = nil; self.working = false
+                self.run = nil; self.working = false; self.refining = false
                 switch outcome {
                 case .success: self.onEvent?(.translated)
                 case .failure(let error):
@@ -257,7 +269,7 @@ public enum RecentPasteFailure: Sendable {
                     if !self.current { self.clear(); self.notice = "本次消息已过期，请重新粘贴。" }
                 }
             })
-        } catch { notice = Self.safeFailure(error) + " 未修改聊天框。" }
+        } catch { refining = false; notice = Self.safeFailure(error) + " 未修改聊天框。" }
     }
     private func validate(_ request: TranslationRequest, revision sourceRevision: UUID, run id: UUID) throws {
         guard active, current, revision == sourceRevision, run == id, fullAccess(),

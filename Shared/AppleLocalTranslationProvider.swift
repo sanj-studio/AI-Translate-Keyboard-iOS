@@ -157,7 +157,8 @@ enum TranslationSurface: String {
 }
 
 @MainActor enum SelectedTranslationEngine {
-    static func translate(_ request: TranslationRequest, trace: TranslationTrace, surface: TranslationSurface) async throws -> TranslationResult {
+    static func translate(_ request: TranslationRequest, trace: TranslationTrace, surface: TranslationSurface,
+                          cache: ShortPhraseTranslationCache? = .live) async throws -> TranslationResult {
         let provider = request.settings.selectedProvider
         switch provider {
         case .appleLocal:
@@ -170,6 +171,16 @@ enum TranslationSurface: String {
             return try await AppleLocalTranslationProvider().translate(request, trace: trace, surface: localSurface)
         case .gemini, .openAI:
             if provider == .gemini { trace.recordGeminiSurface(surface) }
+            let actualModel = APITranslationProvider.effectiveModel(for: request)
+            let cacheKey = ShortPhraseTranslationCache.cacheKey(for: request, actualModel: actualModel)
+            if let cache, let cacheKey, let cachedText = cache.lookup(key: cacheKey) {
+                trace.selectedModel(actualModel)
+                trace.mark(.requestPrepared)
+                trace.mark(.firstText)
+                trace.mark(.parsed)
+                trace.markCloud(.translationValidated)
+                return try TranslationResult(requestID: request.id, text: cachedText, provider: "\(provider.displayName) · \(actualModel)")
+            }
             let key = try APIProviderCredentials.readWithIdentity(provider: provider, keyboardOnly: surface.isKeyboard)
             trace.mark(.authorizationReady)
             trace.markCloud(.credentialRead)
@@ -177,6 +188,9 @@ enum TranslationSurface: String {
             try Task.checkCancellation()
             guard (try? APIProviderCredentials.identity(provider: provider, keyboardOnly: surface.isKeyboard)) == key.id else {
                 throw CancellationError()
+            }
+            if let cache, let cacheKey {
+                cache.insert(key: cacheKey, translatedText: result.text)
             }
             return result
         default:
