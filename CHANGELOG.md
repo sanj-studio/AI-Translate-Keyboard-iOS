@@ -1,5 +1,9 @@
 # 更新记录
 
+## 0.8.4（Build 119）
+
+- 恢复 Build 117 原版 `AppIcon` 图标资源（`App/Assets.xcassets/AppIcon.appiconset/AppIcon.png`），保持 Build 118 全部 Gemini 翻译与校验优化不变。
+
 ## 0.8.4（Build 118）
 
 - 严格隔离 Gemini 的 System Instruction、翻译元数据与 XML `<source_text>` 待译正文，修复指令形态正文漏译与自述子句省略。
