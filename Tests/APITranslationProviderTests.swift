@@ -49,7 +49,9 @@ struct APITranslationProviderTests {
     private func gemini(_ text: String, reason: String = "STOP") -> [String: Any] {
         ["candidates": [["index": 0, "content": ["parts": [["thought": true, "text": "Hidden reasoning"], ["text": text]]],
                           "finishReason": reason]],
-         "modelVersion": "gemini-3.5-flash-lite", "usageMetadata": ["promptTokenCount": 17, "candidatesTokenCount": 9, "totalTokenCount": 26]]
+         "modelVersion": "gemini-4-carbon", "usageMetadata": [
+             "promptTokenCount": 17, "candidatesTokenCount": 9, "thoughtsTokenCount": 5, "totalTokenCount": 31
+         ]]
     }
 
     private func openAI(_ text: String, status: String = "completed") -> [String: Any] {
@@ -86,13 +88,16 @@ struct APITranslationProviderTests {
             #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer " + offlineKey)
             #expect(timing.openAIRequestAttempts == 1 && timing.openAIResponse?.inputTokens == 18)
         } else {
-            #expect(request.url?.absoluteString == "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent")
-            #expect(object["stream"] == nil && object["generationConfig"] == nil)
+            #expect(request.url?.absoluteString == "https://generativelanguage.googleapis.com/v1beta/models/gemini-4-carbon:generateContent")
+            #expect(object["stream"] == nil)
+            let config = try #require(object["generationConfig"] as? [String: [String: String]])
+            #expect(config == ["thinkingConfig": ["thinkingLevel": "LOW"]])
             let contents = try #require(object["contents"] as? [[String: Any]])
             #expect((contents.first?["parts"] as? [[String: String]])?.first?["text"] == input.cloudTranslationPrompt)
             #expect(request.value(forHTTPHeaderField: "x-goog-api-key") == offlineKey)
             #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
-            #expect(timing.geminiUsageMetadata?.attempts == 1 && timing.geminiUsageMetadata?.total == 26)
+            #expect(timing.geminiUsageMetadata?.attempts == 1 && timing.geminiUsageMetadata?.total == 31)
+            #expect(timing.geminiUsageMetadata?.thinking == 5)
         }
     }
 

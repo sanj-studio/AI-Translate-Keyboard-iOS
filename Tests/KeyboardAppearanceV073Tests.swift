@@ -10,6 +10,82 @@ import Testing
 /// Renders the production panel inside the existing main App: NOT_EXTENSION,
 /// NOT_MODEL, NOT_INPUT_FLOW. No keyboard extension or host proxy is operated.
 @MainActor @Suite(.serialized) struct KeyboardAppearanceV073Tests {
+    @Test func alphabeticRowsKeepContiguousTouchFramesInBothLanguages() async throws {
+        #if targetEnvironment(simulator)
+        let dictionary = try #require(Bundle.main.url(forResource: "dict_pinyin", withExtension: "dat"))
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("alphabetic-key-widths")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let rows = KeyboardLetterRows.letters.enumerated().map { index, letters in
+            let keys = letters.map { "draft.key.\($0)" }
+            return index == 2 ? ["draft.shift"] + keys + ["draft.backspace"] : keys
+        }
+        let footer = ["draft.openSymbols", "draft.symbols", "draft.space", "draft.mode", "draft.return"]
+        var records: [String: [String: [CGFloat]]] = [:]
+        for width: CGFloat in [320, 390, 440, 844] {
+            let size = CGSize(width: width, height: width == 844 ? 218 : KeyboardLetterKeyLayout.portraitHeight)
+            let drafts = folder.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: drafts) }
+            let store = try KeyboardDraftStore(directory: drafts)
+            try store.saveInputPreference(.aiInput)
+            let model = StandaloneKeyboardCoordinator(proxy: { nil }, fullAccess: { false },
+                                                     localStore: store, dictionaryURL: dictionary)
+            model.beginAIComposition()
+            let probe = AlphabeticFrameProbe()
+            let content = StandaloneKeyboardPanel(model: model)
+                .frame(width: width, height: size.height)
+                .coordinateSpace(name: KeyboardTestKeyFrames.coordinateSpace)
+                .onPreferenceChange(KeyboardTestKeyFrames.self) { frames in
+                    Task { @MainActor in probe.frames = frames }
+                }
+            let host = try await hostingCanvas(content.ignoresSafeArea(), panelSize: size,
+                                               caption: "iOS SIMULATOR · PRODUCTION KEYBOARD COMPONENT", dark: false)
+            defer { host.close() }
+            var chinese: [String: CGRect] = [:]
+            for language in ["zh", "en"] {
+                if language == "en" {
+                    model.toggleEnglish()
+                    model.toggleLetterShift()
+                }
+                #expect(model.english == (language == "en") && !model.letterShifted)
+                try await Task.sleep(for: .milliseconds(150))
+                host.canvas.layoutIfNeeded(); host.hostView.layoutIfNeeded()
+                let punctuation = language == "en" ? "draft.period" : "draft.comma"
+                let ids = rows.flatMap { $0 } + footer + [punctuation]
+                let frames = try Dictionary(uniqueKeysWithValues: ids.map { id in
+                    (id, try #require(probe.frames[id], "Missing key frame: \(id)"))
+                })
+                for row in rows {
+                    let keys = try row.map { try #require(frames[$0]) }
+                    for key in keys {
+                        #expect(key.width > 0 && key.minX >= -0.01 && key.maxX <= width + 0.01)
+                        #expect(key.minY >= -0.01 && key.maxY <= size.height + 0.01)
+                        if let first = keys.first { #expect(abs(key.minY - first.minY) < 0.01) }
+                    }
+                    for (left, right) in zip(keys, keys.dropFirst()) {
+                        #expect(abs(left.maxX - right.minX) < 0.01)
+                    }
+                }
+                if language == "zh" { chinese = frames }
+                else {
+                    for id in rows.flatMap({ $0 }) + footer { #expect(chinese[id] == frames[id]) }
+                    #expect(chinese["draft.comma"] == frames[punctuation])
+                }
+                records["\(Int(width))-\(language)"] = frames.mapValues { [$0.minX, $0.minY, $0.width, $0.height] }
+                if width == 440 {
+                    try #require(snapshot(host.canvas).pngData()).write(
+                        to: folder.appendingPathComponent("\(language).png"), options: .atomic)
+                }
+            }
+        }
+        let data = try JSONSerialization.data(withJSONObject: records, options: [.prettyPrinted, .sortedKeys])
+        try data.write(to: folder.appendingPathComponent("frames.json"), options: .atomic)
+        #endif
+    }
+
+    private final class AlphabeticFrameProbe {
+        var frames: [String: CGRect] = [:]
+    }
+
     @Test func build40RendersProductionKeycapsAtCompactAndWideWidths() async throws {
         #if targetEnvironment(simulator)
         let dictionary = try #require(Bundle.main.url(forResource: "dict_pinyin", withExtension: "dat"))

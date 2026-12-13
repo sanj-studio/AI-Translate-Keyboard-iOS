@@ -63,13 +63,15 @@ struct KeyboardKeyHorizontalInsets {
     var centerOffset: Double { (leading - trailing) / 2 }
 }
 
-/// Alphabetic rows use ten equal columns. The outer keys in the third row
-/// retain a one-and-a-half-column hit area; their faces sit toward the edges.
 struct KeyboardLetterKeyLayout {
     static let horizontalPadding: Double = 4
     static let portraitHeight = KeyboardKeyGridMetrics.portraitHeight
+    private static let edgeKeyReduction: Double = 7
+    private static let minimumEdgeHitWidth: Double = 44
+    private static let letterFaceGain: Double = 2
 
     let contentWidth: Double
+    // The symbol grid also uses these original column and face proportions.
     var letter: Double { contentWidth / 10 }
     var middleInset: Double { letter / 2 }
     var modifier: Double { letter * 1.5 }
@@ -79,6 +81,29 @@ struct KeyboardLetterKeyLayout {
         return onLeadingEdge ? .init(leading: outer, trailing: inner)
                              : .init(leading: inner, trailing: outer)
     }
+
+    var letterRowModifierWidth: Double {
+        min(modifier, max(Self.minimumEdgeHitWidth, modifier - Self.edgeKeyReduction))
+    }
+    var centeredLetterRowInset: Double { (contentWidth - 9 * letterWidth(row: 1)) / 2 }
+
+    func letterWidth(row: Int) -> Double {
+        switch row {
+        case 1: letter + min(Self.letterFaceGain / 2, letter / 9)
+        case 2: (contentWidth - 2 * letterRowModifierWidth) / 7
+        default: letter
+        }
+    }
+
+    func letterFaceInsets(row: Int) -> KeyboardKeyHorizontalInsets? {
+        // Ten cells already span row one. Enlarge its caps inside the existing
+        // hit areas. Row two can also expand into its symmetric outer margins.
+        guard row < 2 else { return nil }
+        let originalFace = letter - 2 * KeyboardKeyGridMetrics.faceHorizontalInset(cell: letter)
+        let inset = max(0, (letterWidth(row: row) - originalFace - Self.letterFaceGain) / 2)
+        return .init(leading: inset, trailing: inset)
+    }
+
     var symbol: Double { contentWidth * 0.132 }
     var number: Double { contentWidth * 0.117 }
     var punctuation: Double { max(min(36, contentWidth * 0.14), contentWidth * 0.099) }

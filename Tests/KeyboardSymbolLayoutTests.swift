@@ -94,13 +94,14 @@ struct KeyboardSymbolLayoutTests {
 
 struct KeyboardLetterKeyLayoutTests {
     @Test func adjacentHitCellsAndInsetFacesFitTheThreeSupportedWidths() {
-        for panelWidth in [320.0, 390, 440] {
+        for panelWidth in [320.0, 390, 440, 844] {
             let width = panelWidth - 2 * KeyboardKeyGridMetrics.horizontalInset
             let layout = KeyboardLetterKeyLayout(contentWidth: width)
             let rows = [
-                (0.0, Array(repeating: layout.letter, count: 10)),
-                (layout.middleInset, Array(repeating: layout.letter, count: 9)),
-                (0.0, [layout.modifier] + Array(repeating: layout.letter, count: 7) + [layout.modifier]),
+                (0.0, Array(repeating: layout.letterWidth(row: 0), count: 10)),
+                (layout.centeredLetterRowInset, Array(repeating: layout.letterWidth(row: 1), count: 9)),
+                (0.0, [layout.letterRowModifierWidth] + Array(repeating: layout.letterWidth(row: 2), count: 7)
+                    + [layout.letterRowModifierWidth]),
                 (0.0, [layout.symbol, layout.number, layout.punctuation, layout.space, layout.language, layout.enter])
             ]
             for (inset, widths) in rows {
@@ -114,7 +115,17 @@ struct KeyboardLetterKeyLayoutTests {
                 #expect(abs(left + inset - width) < 0.001)
             }
             #expect(layout.letter == width / 10)
-            #expect(layout.modifier >= 44)
+            #expect(layout.letterRowModifierWidth >= 44)
+            #expect(abs(layout.letterRowModifierWidth - max(44, layout.modifier - 7)) < 0.001)
+            let originalFace = layout.letter - 2 * KeyboardKeyGridMetrics.faceHorizontalInset(cell: layout.letter)
+            for row in 0..<3 {
+                let cell = layout.letterWidth(row: row)
+                let insets = layout.letterFaceInsets(row: row)
+                let face = cell - (insets.map { $0.leading + $0.trailing }
+                                   ?? 2 * KeyboardKeyGridMetrics.faceHorizontalInset(cell: cell))
+                #expect(face > originalFace && face < cell)
+                if panelWidth >= 390 { #expect(abs(face - originalFace - 2) < 0.001) }
+            }
             #expect(layout.punctuation >= 36 && layout.space > max(layout.punctuation, layout.language, layout.enter))
             #expect(layout.enter > layout.language && layout.symbol > layout.number)
             let height = KeyboardKeyGridMetrics.rowHeight(keyArea: KeyboardKeyGridMetrics.portraitHeight
@@ -157,11 +168,12 @@ struct KeyboardLetterKeyLayoutTests {
             let width = panel.width - 2 * KeyboardKeyGridMetrics.horizontalInset
             let layout = KeyboardLetterKeyLayout(contentWidth: width)
             let alpha = layout.modifierFaceInsets(onLeadingEdge: true)
-            let edgeCapWidth = layout.modifier - alpha.leading - alpha.trailing
+            let edgeCapWidth = layout.letterRowModifierWidth - alpha.leading - alpha.trailing
             let visualHeight = panel.height - 2 * KeyboardKeyGridMetrics.faceVerticalInset(cell: panel.height)
             let numberPad = KeyboardSymbolLayout.numberPadWidths(contentWidth: width)
             #expect(role.size(height: panel.height) * role.horizontalScale < edgeCapWidth)
             #expect(role.size(height: panel.height) * role.verticalScale < visualHeight)
+            #expect(KeyboardKeyGridMetrics.Glyph.shift.size(height: panel.height) < edgeCapWidth)
             #expect(KeyboardKeyGridMetrics.Glyph.shift.size(height: panel.height) < visualHeight)
             #expect(KeyboardKeyGridMetrics.numericDigitInset(cell: numberPad.digit)
                     < KeyboardKeyGridMetrics.faceHorizontalInset(cell: numberPad.digit))

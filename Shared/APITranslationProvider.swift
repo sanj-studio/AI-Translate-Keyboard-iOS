@@ -236,7 +236,7 @@ actor APIBodyCollector {
 /// One buffered JSON response from the selected official API. No retries or provider fallback.
 public struct APITranslationProvider: TranslationProvider {
     public static let defaultOpenAIModelID = "gpt-6-luna"
-    public static let geminiModelID = "gemini-3.5-flash-lite"
+    public static let geminiModelID = "gemini-4-carbon"
 
     public var displayName: String { provider.displayName }
     private let provider: AIProviderID
@@ -283,7 +283,10 @@ public struct APITranslationProvider: TranslationProvider {
                     "service_tier": "default", "tools": [], "tool_choice": "none", "max_output_tokens": 16384]
         } else {
             url = URL(string: "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent")!
-            body = ["contents": [["role": "user", "parts": [["text": input.cloudTranslationPrompt]]]]]
+            body = [
+                "contents": [["role": "user", "parts": [["text": input.cloudTranslationPrompt]]]],
+                "generationConfig": ["thinkingConfig": ["thinkingLevel": "LOW"]]
+            ]
         }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"

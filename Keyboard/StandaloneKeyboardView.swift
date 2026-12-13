@@ -939,10 +939,12 @@ struct StandaloneKeyboardPanel: View {
         let sizes = KeyboardLetterKeyLayout(contentWidth: Double(metrics.gridWidth))
         return VStack(spacing: 0) {
             ForEach(Array(KeyboardLetterRows.letters.enumerated()), id: \.offset) { row in
+                let letterWidth = CGFloat(sizes.letterWidth(row: row.offset))
+                let faceInsets = sizes.letterFaceInsets(row: row.offset)
                 HStack(spacing: 0) {
                     if row.offset == 2 {
                         key(shiftPresentation.label, id: "draft.shift", height: metrics.keyHeight,
-                            width: CGFloat(sizes.modifier), modifier: true,
+                            width: CGFloat(sizes.letterRowModifierWidth), modifier: true,
                             faceInsets: sizes.modifierFaceInsets(onLeadingEdge: true)) { model.toggleLetterShift() }
                     }
                     ForEach(Array(row.element.enumerated()), id: \.offset) { column, character in
@@ -951,7 +953,7 @@ struct StandaloneKeyboardPanel: View {
                         let alternate = KeyboardLetterRows.alternate(row: row.offset, column: column, english: model.english)
                         AlternateLetterKey(primary: model.english ? primary : letter.uppercased(), alternate: alternate,
                                            id: "draft.key.\(letter)", spokenPrimary: model.english ? primary : letter,
-                                           width: CGFloat(sizes.letter), height: metrics.keyHeight) {
+                                           width: letterWidth, height: metrics.keyHeight, faceInsets: faceInsets) {
                             // In Chinese mode Shift is a literal-Latin mode, not
                             // merely a visual keycap change. Lowercase continues
                             // through the pinyin decoder; uppercase is committed.
@@ -960,10 +962,10 @@ struct StandaloneKeyboardPanel: View {
                             .captureKeyboardTestFrame("draft.key.\(letter)")
                     }
                     if row.offset == 2 {
-                        backspaceKey(height: metrics.keyHeight, width: CGFloat(sizes.modifier),
+                        backspaceKey(height: metrics.keyHeight, width: CGFloat(sizes.letterRowModifierWidth),
                                      faceInsets: sizes.modifierFaceInsets(onLeadingEdge: false))
                     }
-                }.padding(.horizontal, row.offset == 1 ? CGFloat(sizes.middleInset) : 0)
+                }.padding(.horizontal, row.offset == 1 ? CGFloat(sizes.centeredLetterRowInset) : 0)
             }
         }
     }
@@ -1501,6 +1503,7 @@ private struct AlternateLetterKey: View {
     let spokenPrimary: String
     let width: CGFloat
     let height: CGFloat
+    var faceInsets: KeyboardKeyHorizontalInsets? = nil
     let insertPrimary: () -> Void
     let insertAlternate: () -> Void
     @GestureState private var pressed = false
@@ -1525,7 +1528,7 @@ private struct AlternateLetterKey: View {
                     .opacity(pressed ? 1 : 0.62)
                     .padding(.top, KeyboardKeyGridMetrics.faceVerticalInset(cell: height) + 2)
             }
-            .modifier(KeyboardKeyFace(pressed: pressed, modifier: false))
+            .modifier(KeyboardKeyFace(pressed: pressed, modifier: false, faceInsets: faceInsets))
             .gesture(input)
             .simultaneousGesture(DragGesture(minimumDistance: 0).updating($pressed) { _, state, _ in state = true })
             .accessibilityElement(children: .ignore)

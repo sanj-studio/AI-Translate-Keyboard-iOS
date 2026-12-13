@@ -325,7 +325,7 @@ struct SettingsView: View {
                 }
                 if model.settings.selectedProvider == .gemini {
                     Section("Gemini AI") {
-                        LabeledContent("模型", value: "Gemini 3.5 Flash-Lite")
+                        LabeledContent("模型", value: "Gemini 4 Carbon")
                         LabeledContent("API Key", value: model.geminiKeyConfigured ? "已保存" : "未配置")
                         Link("在 Google AI Studio 创建 Key", destination: URL(string: "https://aistudio.google.com/api-keys")!)
                         SecureField("输入 Google AI Studio API Key", text: $geminiKey)
