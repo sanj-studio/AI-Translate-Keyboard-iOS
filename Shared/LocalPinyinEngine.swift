@@ -170,8 +170,13 @@ public enum LocalPinyinFailure: Error, LocalizedError {
     /// Recording is separate from decoder selection. A caller confirms the
     /// actual destination write before this becomes a learning event.
     func recordConfirmedSelection(pinyin: String, word: String, at date: Date = Date()) {
-        guard compositionString.isEmpty, Self.isPinyin(pinyin), !word.isEmpty else { return }
-        if let snapshot = learning?.record(pinyin: pinyin, word: word, at: date) { learned = snapshot }
+        guard compositionString.isEmpty, Self.isPinyin(pinyin) else { return }
+        recordConfirmedSelection(.init(pinyin: pinyin, isExplicit: true), word: word, at: date)
+    }
+
+    func recordConfirmedSelection(_ selection: PinyinLearningSelection, word: String, at date: Date) {
+        guard !word.isEmpty else { return }
+        if let snapshot = learning?.record(selection, word: word, at: date) { learned = snapshot }
     }
 
     private func reloadLearning() {
@@ -264,19 +269,23 @@ public enum LocalPinyinFailure: Error, LocalizedError {
             }
         }
         guard choices.isEmpty else { return }
+        let latest = learned.latestExplicit(for: pinyin)
         let weights = learned.rank(for: pinyin, at: Date())
         // A single fully decoded syllable defaults to single Chinese characters.
         // Only an explicitly confirmed personal selection can move a phrase above them.
         // Multi-syllable composition keeps the dictionary's sentence/word ranking.
         let preferCharacters = decodedAll && syllables == 1
-        guard !weights.isEmpty || preferCharacters else { return }
+        guard latest != nil || !weights.isEmpty || preferCharacters else { return }
+        var latestIndex: Int?
         var seen = Set<String>()
         var matches: [(index: Int, weight: Double)] = []
         var characters: [Int] = []
         for index in 0..<candidateCount {
             guard let word = baseCandidateText(at: index) else { continue }
-            let key = PinyinSelectionCounts.digest(word)
-            if let weight = weights[key], seen.insert(key).inserted {
+            let key = latest != nil || !weights.isEmpty ? PinyinSelectionCounts.digest(word) : nil
+            if let key, key == latest, latestIndex == nil {
+                latestIndex = index
+            } else if let key, let weight = weights[key], key != latest, seen.insert(key).inserted {
                 matches.append((index, weight))
             } else if preferCharacters && word.unicodeScalars.count == 1,
                       word.unicodeScalars.allSatisfy({ (0x3400...0x9FFF).contains($0.value) }) {
@@ -286,7 +295,7 @@ public enum LocalPinyinFailure: Error, LocalizedError {
         let learnedFirst = matches.sorted {
             $0.weight == $1.weight ? $0.index < $1.index : $0.weight > $1.weight
         }.map(\.index)
-        promotedIndices = learnedFirst + characters
+        promotedIndices = [latestIndex].compactMap { $0 } + learnedFirst + characters
         promotedInBaseOrder = promotedIndices.sorted()
     }
     private static func isPinyin(_ text: String) -> Bool {

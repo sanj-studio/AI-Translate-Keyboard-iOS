@@ -76,4 +76,62 @@ struct KeyboardUsageTests {
         let cleared = try store.load()
         #expect(cleared.legacyHandled && cleared.importedCounts.isEmpty && cleared.bySpelling.isEmpty)
     }
+
+    @Test func raisesLimitWithoutResettingOldRecordsAndEvictsLowestWeight() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("learning.json")
+        let store = PinyinSelectionCounts(file: url)
+        let now = Date()
+        let oldDate = now.addingTimeInterval(-365 * 86_400)
+        let legacyKey = PinyinSelectionCounts.digest("shi\0事")
+        let shi = PinyinSelectionCounts.digest("shi")
+        let last = PinyinSelectionCounts.digest("事")
+        var old = PinyinSelectionCounts.Snapshot(importedCounts: [legacyKey: 8], legacyHandled: true)
+        for index in 0..<256 {
+            old.bySpelling[PinyinSelectionCounts.digest("old\(index)")] = [last: .init(count: 4, lastSelected: now)]
+        }
+        try JSONEncoder().encode(old).write(to: url)
+        _ = store.record(pinyin: "shi", word: "事", at: now)
+        var expanded = try store.load()
+        #expect(expanded.bySpelling.count == 257)
+        #expect(old.bySpelling.keys.allSatisfy { expanded.bySpelling[$0]?[last]?.count == 4 })
+        #expect(expanded.importedCounts == old.importedCounts && expanded.legacyHandled)
+
+        let victim = PinyinSelectionCounts.digest("old-victim")
+        expanded.bySpelling[victim] = [last: .init(count: 1, lastSelected: oldDate)]
+        expanded.latestExplicitBySpelling?[victim] = last
+        for index in 0..<(PinyinSelectionCounts.maxSelections - expanded.bySpelling.count) {
+            let key = PinyinSelectionCounts.digest("new\(index)")
+            expanded.bySpelling[key] = [last: .init(count: 1000, lastSelected: now)]
+            expanded.latestExplicitBySpelling?[key] = last
+        }
+        try JSONEncoder().encode(expanded).write(to: url)
+        #expect(try Data(contentsOf: url).count > 128 * 1024)
+        _ = store.record(pinyin: "shi", word: "是", at: now)
+        let after = try store.load()
+        #expect(after.bySpelling.values.reduce(0) { $0 + $1.count } == 5_000)
+        #expect(after.bySpelling[victim] == nil && after.latestExplicitBySpelling?[victim] == nil)
+        #expect(after.bySpelling[shi]?.count == 2 && after.importedCounts == old.importedCounts)
+        #expect(old.bySpelling.keys.allSatisfy { after.bySpelling[$0]?[last]?.count == 4 })
+    }
+
+    @Test func implicitSpaceSelectionKeepsExplicitPreferenceAndUnreadableHistoryIsNeverOverwritten() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("learning.json")
+        let store = PinyinSelectionCounts(file: url)
+        let date = Date()
+        _ = store.record(pinyin: "shi", word: "事", at: date)
+        _ = store.record(.init(pinyin: "shi", isExplicit: false), word: "是", at: date.addingTimeInterval(1))
+        #expect(try store.load().latestExplicit(for: "shi") == PinyinSelectionCounts.digest("事"))
+        #expect(try store.load().rank(for: "shi", at: date).count == 2)
+        let oversized = Data(repeating: 0, count: PinyinSelectionCounts.maxBytes + 1)
+        try oversized.write(to: url)
+        #expect(store.record(pinyin: "shi", word: "是", at: date) == nil)
+        #expect(try Data(contentsOf: url) == oversized)
+    }
+
 }

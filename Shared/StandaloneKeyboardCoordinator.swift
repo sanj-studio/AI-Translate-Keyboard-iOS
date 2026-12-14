@@ -83,6 +83,7 @@ enum KeyboardReturnAction: Equatable {
     private var hostMarkPresented = false
     var hostComposition = ""
     var hostPendingInput: SavedHostInput?
+    @ObservationIgnored private var pinyinReadbackToken: UUID?
     private(set) var temporaryHostDocumentID: UUID?
     private var hostReturnKeyType: UIReturnKeyType?
     private(set) var hostHasText = false
@@ -1066,7 +1067,7 @@ enum KeyboardReturnAction: Equatable {
             return false
         }
     }
-    func choose(_ index: Int, generation: UUID? = nil) {
+    func choose(_ index: Int, generation: UUID? = nil, isExplicit: Bool = true) {
         inlineSendNotice = nil
         if let generation, generation != candidateGeneration { return }
         guard canEdit else { return }
@@ -1081,11 +1082,11 @@ enum KeyboardReturnAction: Equatable {
                     let anchor = try anchorForComposition()
                     if let chinese = engine.chooseCandidate(at: index) {
                         hostComposition = engine.compositionString
-                        if try commitHostText(chinese, anchor: anchor) {
+                        let selection = priorEngine.flatMap { prior in
+                            hostComposition.isEmpty ? PinyinLearningSelection(pinyin: prior.pinyin, isExplicit: isExplicit) : nil
+                        }
+                        if try commitHostText(chinese, anchor: anchor, pinyinSelection: selection) {
                             confirmedWord = chinese
-                            if let priorEngine {
-                                engine.recordConfirmedSelection(pinyin: priorEngine.pinyin, word: chinese, at: now())
-                            }
                         }
                     } else {
                         hostComposition = engine.compositionString
@@ -1096,8 +1097,9 @@ enum KeyboardReturnAction: Equatable {
                     try draft.commitCandidate(chinese, remainingComposition: engine.compositionString)
                     if edited() {
                         confirmedWord = chinese
-                        if let priorEngine {
-                            engine.recordConfirmedSelection(pinyin: priorEngine.pinyin, word: chinese, at: now())
+                        if let priorEngine, engine.compositionString.isEmpty {
+                            engine.recordConfirmedSelection(.init(pinyin: priorEngine.pinyin, isExplicit: isExplicit),
+                                                            word: chinese, at: now())
                         }
                     }
                 } else { try draft.setComposition(engine.compositionString, forceRevision: true); edited() }
@@ -1369,7 +1371,7 @@ enum KeyboardReturnAction: Equatable {
         do { try draft.moveCursor(toUTF16: offset); edited() }
         catch { notice = "请先确认当前拼音，再移动草稿光标；原文保留。" }
     }
-    func space() { if hasComposition { choose(0) } else { type(" ") } }
+    func space() { if hasComposition { choose(0, isExplicit: false) } else { type(" ") } }
     var returnAction: KeyboardReturnAction { returnAction(for: hostReturnKeyType) }
     var returnEnabled: Bool {
         if case .hostAction(let trait) = returnAction { return trait == .done || hostHasText }
@@ -1709,7 +1711,8 @@ enum KeyboardReturnAction: Equatable {
     }
     @discardableResult private func commitHostText(_ text: String, anchor: HostEditingAnchor? = nil,
                                                     expectedPoint: KeyboardInsertionPoint? = nil,
-                                                    isExplicitToolbarPaste: Bool = false) throws -> Bool {
+                                                    isExplicitToolbarPaste: Bool = false,
+                                                    pinyinSelection: PinyinLearningSelection? = nil) throws -> Bool {
         guard state == .hostEditing else { throw TranslationFailure.unavailable("请先选择直接输入。") }
         semanticEmojiOffer = nil
         // A paste targets the verified current editor. Keep another editor's
@@ -1720,7 +1723,8 @@ enum KeyboardReturnAction: Equatable {
         }
         try clearHostMark()
         let confirmed = try writeExplicitHostText(text, anchor: anchor, expectedPoint: expectedPoint,
-                                                   isExplicitToolbarPaste: isExplicitToolbarPaste)
+                                                   isExplicitToolbarPaste: isExplicitToolbarPaste,
+                                                   pinyinSelection: pinyinSelection)
         syncHostMarkedComposition()
         return confirmed
     }
@@ -1824,6 +1828,7 @@ enum KeyboardReturnAction: Equatable {
     }
 
     func prepareForHostDisappearance() {
+        pinyinReadbackToken = nil
         semanticEmojiOffer = nil
         cancelBackspacePress()
         try? clearHostMark()
@@ -1842,7 +1847,8 @@ enum KeyboardReturnAction: Equatable {
     }
     @discardableResult private func writeExplicitHostText(_ text: String, anchor: HostEditingAnchor? = nil,
                                                            expectedPoint: KeyboardInsertionPoint? = nil,
-                                                           isExplicitToolbarPaste: Bool = false) throws -> Bool {
+                                                           isExplicitToolbarPaste: Bool = false,
+                                                           pinyinSelection: PinyinLearningSelection? = nil) throws -> Bool {
         guard !recentMode else { throw CancellationError() }
         guard !text.isEmpty, hostPendingInput == nil else { throw TranslationFailure.unavailable("请先处理当前待写文字。") }
         guard let p = proxy() else {
@@ -1853,6 +1859,7 @@ enum KeyboardReturnAction: Equatable {
             // A key can race disappearance. Keep this keyboard-owned input, but
             // never infer a destination or write it on the next activation.
             hostPendingInput = .init(text: text, documentID: hostDocumentID, invoked: false)
+            hostPendingInput?.pinyinSelection = pinyinSelection
             do { try save(); notice = "聊天框暂不可用，待写文字保留；不会自动写入。" }
             catch { notice = error.localizedDescription + " 待写文字仍留在本页。" }
             return false
@@ -1889,6 +1896,7 @@ enum KeyboardReturnAction: Equatable {
             guard decision == .allowed else { throw TranslationFailure.unavailable(decision.reason ?? "光标需核对。") }
         }
         hostPendingInput = .init(text: text, documentID: documentID, invoked: true)
+        hostPendingInput?.pinyinSelection = pinyinSelection
         do { try save() } catch { hostPendingInput = nil; throw error }
         // Every operation after the durable record is consumed exactly once, even
         // if readback/persistence fails. A false readback NEVER triggers a retry.
@@ -1907,11 +1915,14 @@ enum KeyboardReturnAction: Equatable {
             invalidateHostUndo()
             inlineAnchor = nil
             applying = true
-            let readback = isExplicitToolbarPaste
+            var readback = isExplicitToolbarPaste
                 ? HostEditingOperations.insertExplicitPaste(text, using: document, anchor: anchor)
                 : (HostEditingOperations.insert(text, using: document, anchor: anchor) ? .exact : .unknown)
             applying = false
             let after = document.point
+            if readback == .unknown, pinyinSelection != nil {
+                readback = HostEditingOperations.candidateReadback(text, before: before, after: after)
+            }
             let confirmed = readback.confirmsSingleWrite
             if state == .hostEditing, readback == .exact,
                let field = HostTranslationRange.recordingInsertion(text, from: before, to: after,
@@ -1931,6 +1942,9 @@ enum KeyboardReturnAction: Equatable {
             if confirmed {
                 let consumed = hostPendingInput; hostPendingInput = nil
                 do { try save() } catch { hostPendingInput = consumed; throw error }
+                if let pinyinSelection {
+                    engine?.recordConfirmedSelection(pinyinSelection, word: text, at: now())
+                }
                 lastHostWord = text
                 if !preservesOtherComposition {
                     if hostComposition.isEmpty { hostAnchor = nil }
@@ -1939,9 +1953,45 @@ enum KeyboardReturnAction: Equatable {
                 notice = readback == .boundedTail
                     ? "粘贴已写入；受限回读仅确认末尾，不读取全文。"
                     : "已写入聊天框，可继续删除、移动光标或补充文字。"
-            } else { notice = "写入回读不足，请核对；待写文字保留且不会自动重试。" }
+            } else {
+                notice = "写入回读不足，请核对；待写文字保留且不会自动重试。"
+                if pinyinSelection != nil, before.snapshot == after.snapshot, let token = hostPendingInput?.token {
+                    recheckPinyinWrite(token: token, text: text, before: before)
+                }
+            }
             return confirmed
         } catch { applying = false; notice = error.localizedDescription + " 请核对待写文字，禁止自动重试。"; return false }
+    }
+    private func recheckPinyinWrite(token: UUID, text: String, before: KeyboardInsertionPoint) {
+        pinyinReadbackToken = token
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .milliseconds(250))
+        Task { [weak self] in
+            defer {
+                if self?.pinyinReadbackToken == token { self?.pinyinReadbackToken = nil }
+            }
+            // Keep the old caret in memory for a short read-only check.
+            // A document switch, keyboard dismissal or another edit invalidates it.
+            for delay in [30, 60, 90] {
+                try? await Task.sleep(for: .milliseconds(delay))
+                guard !Task.isCancelled, clock.now < deadline, let self, self.state == .hostEditing,
+                      self.pinyinReadbackToken == token, self.hostPendingInput?.token == token,
+                      let proxy = self.proxy() else { return }
+                let current = UIKitHostDocument(proxy).point
+                if HostEditingOperations.candidateReadback(text, before: before, after: current).confirmsSingleWrite {
+                    self.acknowledgeHostInput(wasInserted: true, token: token)
+                    if self.hostPendingInput == nil {
+                        self.hostAnchor = nil
+                        self.lastHostWord = text
+                        self.notice = "已写入聊天框，可继续删除、移动光标或补充文字。"
+                        self.refreshHostControls(using: current)
+                        self.updateCandidates()
+                    }
+                    return
+                }
+                guard current.snapshot == before.snapshot else { return }
+            }
+        }
     }
     func acknowledgeHostInput(wasInserted: Bool, token: UUID) {
         guard !recentMode else { return }
@@ -1949,8 +1999,13 @@ enum KeyboardReturnAction: Equatable {
         let old = pending
         if wasInserted { hostPendingInput = nil }
         else { pending.invoked = false; pending.token = UUID(); hostPendingInput = pending }
-        do { try save(); updateCandidates() }
-        catch { hostPendingInput = old; notice = error.localizedDescription }
+        do {
+            try save()
+            if wasInserted, let selection = old.pinyinSelection {
+                engine?.recordConfirmedSelection(selection, word: old.text, at: now())
+            }
+            updateCandidates()
+        } catch { hostPendingInput = old; notice = error.localizedDescription }
     }
     func retryHostInput(token: UUID) {
         guard !recentMode else { return }
@@ -1963,7 +2018,7 @@ enum KeyboardReturnAction: Equatable {
             hostPendingInput = nil
             // Recover only this explicitly reviewed host write. It does not
             // change the person's current AI/Host presentation mode.
-            do { try writeExplicitHostText(pending.text, anchor: anchor) } catch { hostPendingInput = pending; throw error }
+            do { try writeExplicitHostText(pending.text, anchor: anchor, pinyinSelection: pending.pinyinSelection) } catch { hostPendingInput = pending; throw error }
             updateCandidates()
         } catch { notice = error.localizedDescription }
     }
@@ -2063,6 +2118,7 @@ enum KeyboardReturnAction: Equatable {
         if retainedInlineTranslation == nil { inlineSendNotice = nil }
         hostWillChange()
         if selectionChanged {
+            pinyinReadbackToken = nil
             invalidateHostUndo()
             if case .draft? = semanticEmojiOffer?.scope { semanticEmojiOffer = nil }
         }
@@ -2086,6 +2142,7 @@ enum KeyboardReturnAction: Equatable {
         updateCandidates()
     }
     func deactivate() {
+        pinyinReadbackToken = nil
         toolbarPasteActive = false
         if let paste = pendingToolbarPaste { finishToolbarPaste(paste.id, .inactive) }
         emailDomains = .init()

@@ -141,6 +141,43 @@ import Testing
         #expect(words("zhang", in: restarted) == base)
     }
 
+    @Test func latestExplicitSelectionWinsAgainstEstablishedFrequencyAfterReload() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("learning.json")
+        let store = PinyinSelectionCounts(file: url)
+        let date = Date()
+
+        for (spelling, frequent, alternative) in [("shi", "是", "事"), ("henei", "盒内", "河内"), ("kuai", "快", "酷爱")] {
+            let decoder = try engine(learning: url)
+            decoder.typeASCII(spelling)
+            let baseline = decoder.candidates.map(\.text)
+            #expect(baseline.contains(frequent) && baseline.contains(alternative))
+            for _ in 0..<44 { _ = store.record(pinyin: spelling, word: frequent, at: date) }
+            decoder.reset()
+            decoder.typeASCII(spelling)
+            #expect(decoder.candidates.first?.text == frequent)
+
+            let target = try #require(decoder.candidates.first { $0.text == alternative })
+            #expect(decoder.chooseCandidate(at: target.index) == alternative)
+            decoder.recordConfirmedSelection(pinyin: spelling, word: alternative, at: date)
+            let restarted = try engine(learning: url)
+            restarted.typeASCII(spelling)
+            let promoted = restarted.candidatePage(offset: 0, limit: 2).map(\.text)
+            print("PINYIN_SWITCH \(spelling) \(promoted)")
+            #expect(promoted == [alternative, frequent])
+
+            let switchedBack = try #require(restarted.candidates.first { $0.text == frequent })
+            #expect(restarted.chooseCandidate(at: switchedBack.index) == frequent)
+            restarted.recordConfirmedSelection(pinyin: spelling, word: frequent, at: date)
+            decoder.typeASCII(spelling)
+            let confirmed = decoder.candidatePage(offset: 0, limit: 2).map(\.text)
+            print("PINYIN_SWITCH_BACK \(spelling) \(confirmed)")
+            #expect(confirmed == [frequent, alternative])
+        }
+    }
+
     @Test func nativePartialChoicesRemainReversibleAndLongSpellingRemainsIntact() throws {
         let decoder = try engine()
         decoder.typeASCII("nihao")

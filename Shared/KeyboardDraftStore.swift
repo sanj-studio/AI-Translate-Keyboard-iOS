@@ -14,6 +14,7 @@ public struct SavedHostInput: Codable, Equatable, Sendable {
     public let documentID: UUID?
     public var token: UUID
     public var invoked: Bool
+    var pinyinSelection: PinyinLearningSelection?
     public init(text: String, documentID: UUID?, token: UUID = UUID(), invoked: Bool = false) {
         self.text = text; self.documentID = documentID; self.token = token; self.invoked = invoked
     }

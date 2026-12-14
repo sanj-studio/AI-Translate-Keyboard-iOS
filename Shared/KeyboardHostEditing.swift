@@ -100,10 +100,11 @@ struct NativeHostMark {
     enum InsertionReadback: Equatable {
         case exact
         case boundedTail
+        case boundedCandidate
         case unknown
 
         var confirmsSingleWrite: Bool {
-            self == .exact || self == .boundedTail
+            self != .unknown
         }
     }
 
@@ -145,6 +146,21 @@ struct NativeHostMark {
         // replay the void `insertText` mutation or change the cursor.
         return insertionReadback(text: text, before: before, after: document.point,
                                  permitsBoundedPasteEvidence: permitsBoundedPasteEvidence)
+    }
+
+    /// A candidate can truncate the proxy's left context. Verify the whole
+    /// candidate plus surviving context at the same caret; this proves no range.
+    static func candidateReadback(_ text: String, before: KeyboardInsertionPoint,
+                                  after: KeyboardInsertionPoint) -> InsertionReadback {
+        if KeyboardDraftTranslation.verifiesInsertion(text: text, from: before, after: after) { return .exact }
+        guard before.canInsertWithoutReplacingSelection, after.snapshot.documentID == before.snapshot.documentID,
+              after.hasText, !after.snapshot.hasSelection,
+              bytesEqual(before.snapshot.after, after.snapshot.after),
+              let oldLeft = before.snapshot.before, let newLeft = after.snapshot.before,
+              !bytesEqual(oldLeft, newLeft), newLeft.utf8.count > text.utf8.count,
+              newLeft.utf16.count <= oldLeft.utf16.count, hasByteSuffix(oldLeft + text, newLeft)
+        else { return .unknown }
+        return .boundedCandidate
     }
 
     private static func insertionReadback(text: String, before: KeyboardInsertionPoint,

@@ -483,6 +483,58 @@ import UIKit
         #expect(try learning.load().bySpelling[PinyinSelectionCounts.digest("zhang")]?[PinyinSelectionCounts.digest("涨")] == nil)
     }
 
+    @Test func shiCandidateLearnsFromBoundedAndDelayedHostReadbackAcrossEditors() async throws {
+        try Host.installObjectiveCGetter()
+        let local = try store()
+        defer { try? FileManager.default.removeItem(at: local.directory) }
+        let learning = PinyinSelectionCounts(file: local.directory.appendingPathComponent("shi-learning.json"))
+        let date = Date()
+        let frequencyOnly = PinyinLearningSelection(pinyin: "shi", isExplicit: false)
+        for _ in 0..<44 { _ = learning.record(frequencyOnly, word: "是", at: date) }
+        for _ in 0..<8 { _ = learning.record(frequencyOnly, word: "事", at: date) }
+        let dictionary = try #require(LocalPinyinEngine.bundledDictionaryURL)
+        let lexicon = try #require(PinyinLexicon.bundled)
+        func open(_ host: Host) -> StandaloneKeyboardCoordinator {
+            let keyboard = StandaloneKeyboardCoordinator(proxy: { host }, fullAccess: { false }, localStore: local,
+                dictionaryURL: dictionary, lexiconURL: lexicon, pinyinLearning: learning)
+            keyboard.activate()
+            return keyboard
+        }
+        func typeShi(_ keyboard: StandaloneKeyboardCoordinator) {
+            for key in "shi" { keyboard.type(String(key)) }
+        }
+        func order(_ keyboard: StandaloneKeyboardCoordinator) -> [String] {
+            Array(keyboard.candidates.prefix(2)).map(\.text)
+        }
+        let first = Host()
+        first.text = "岁月静好"
+        first.contextLimit = 4
+        let keyboard = open(first)
+        typeShi(keyboard)
+        #expect(order(keyboard) == ["是", "事"])
+        let target = try #require(keyboard.candidates.first { $0.text == "事" })
+        keyboard.choose(target.index, generation: keyboard.candidateGeneration)
+        #expect(first.text == "岁月静好事" && first.writes == 1 && keyboard.hostPendingInput == nil)
+        keyboard.prepareForHostDisappearance()
+        keyboard.deactivate()
+
+        let second = Host()
+        second.text = "新草稿"
+        let reopened = open(second)
+        typeShi(reopened)
+        #expect(order(reopened) == ["事", "是"])
+        second.delayedPostWriteContextReads = 4
+        let preferred = try #require(reopened.candidates.first { $0.text == "是" })
+        reopened.choose(preferred.index, generation: reopened.candidateGeneration)
+        for _ in 0..<24 {
+            if reopened.hostPendingInput == nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(second.text == "新草稿是" && second.writes == 1 && reopened.hostPendingInput == nil)
+        typeShi(reopened)
+        #expect(order(reopened) == ["是", "事"])
+    }
+
     @Test func confirmedEmojiUpdatesRecentsAcrossRecreationAndKeepsComposedGraphemes() throws {
         try Host.installObjectiveCGetter()
         let host = Host(), local = try store()
