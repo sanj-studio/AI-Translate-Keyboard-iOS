@@ -2,16 +2,30 @@ import UIKit
 import SwiftUI
 
 @MainActor final class KeyboardViewController: UIInputViewController {
+    private final class ObservingInputView: UIInputView {
+        var onWindowAttach: (() -> Void)?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil { onWindowAttach?() }
+        }
+    }
+
     private var timer: Timer?
     private var standalone: StandaloneKeyboardCoordinator!
-    private var hostIsActive = false
+    private var hostLifecycle = KeyboardHostActivationState()
+    private var hostIsActive: Bool { hostLifecycle.hostIsActive }
+    private var hasAttachedWindow: Bool { isViewLoaded && view.window != nil }
     private var keyboardHeight: NSLayoutConstraint?
     private var inputModeButton: UIButton?
     private var inputModeButtonHeight: NSLayoutConstraint?
 
     override func loadView() {
-        let keyboardView = UIInputView(frame: .zero, inputViewStyle: .keyboard)
+        let keyboardView = ObservingInputView(frame: .zero, inputViewStyle: .keyboard)
         keyboardView.allowsSelfSizing = true
+        keyboardView.onWindowAttach = { [weak self] in
+            self?.handleWindowAttachmentIfNeeded()
+        }
         inputView = keyboardView
         view = keyboardView
     }
@@ -19,16 +33,17 @@ import SwiftUI
     override func viewDidLoad() {
         super.viewDidLoad()
         standalone = StandaloneKeyboardCoordinator(proxy: { [weak self] in
-            guard let self, self.hostIsActive, self.isViewLoaded,
-                  self.view.window != nil else { return nil }
+            guard let self, self.hostIsActive, self.hasAttachedWindow else { return nil }
             return self.textDocumentProxy
         }, fullAccess: { [weak self] in self?.hasFullAccess ?? false }, nativeHostComposition: true, readClipboardForExplicitEntry: {
             ExplicitRecentPaste.read(from: .general)
         }, pasteboardChangeCount: { UIPasteboard.general.changeCount })
-        NotificationCenter.default.addObserver(self, selector: #selector(hostDidEnterBackground),
+        NotificationCenter.default.addObserver(self, selector: #selector(hostDidEnterBackground(_:)),
                                               name: .NSExtensionHostDidEnterBackground, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(hostWillEnterForeground),
+        NotificationCenter.default.addObserver(self, selector: #selector(hostWillEnterForeground(_:)),
                                               name: .NSExtensionHostWillEnterForeground, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(hostDidBecomeActive(_:)),
+                                              name: .NSExtensionHostDidBecomeActive, object: nil)
         let host = UIHostingController(rootView: KeyboardModeShell(standalone: standalone, dismissKeyboard: { [weak self] in
             self?.dismissKeyboard()
         }))
@@ -70,10 +85,7 @@ import SwiftUI
     }
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        hostIsActive = true
-        standalone.activate()
-        refresh()
-        startRefreshTimer()
+        _ = applyLifecycleTransition { $0.viewWillAppear() }
     }
     private func startRefreshTimer() {
         timer?.invalidate()
@@ -84,44 +96,119 @@ import SwiftUI
             }
         }
     }
-    @objc private func hostDidEnterBackground() {
-        guard hostIsActive else { return }
-        standalone?.prepareForHostDisappearance()
-        hostIsActive = false; timer?.invalidate(); standalone?.deactivate()
+    @objc private func hostDidEnterBackground(_ notification: Notification) {
+        let matches = KeyboardHostActivationState.matchesExtensionHost(notification.object as AnyObject?,
+                                                                       ownContext: extensionContext)
+        _ = applyLifecycleTransition { $0.hostDidEnterBackground(matchesOwnHost: matches) }
     }
-    @objc private func hostWillEnterForeground() {
-        guard isViewLoaded, view.window != nil else { return }
-        hostIsActive = true; standalone.activate(); refresh(); startRefreshTimer()
+    @objc private func hostWillEnterForeground(_ notification: Notification) {
+        let matches = KeyboardHostActivationState.matchesExtensionHost(notification.object as AnyObject?,
+                                                                       ownContext: extensionContext)
+        _ = applyLifecycleTransition {
+            $0.hostWillEnterForeground(matchesOwnHost: matches, isViewLoaded: isViewLoaded, hasWindow: hasAttachedWindow)
+        }
+    }
+    @objc private func hostDidBecomeActive(_ notification: Notification) {
+        let matches = KeyboardHostActivationState.matchesExtensionHost(notification.object as AnyObject?,
+                                                                       ownContext: extensionContext)
+        _ = applyLifecycleTransition {
+            $0.hostDidBecomeActive(matchesOwnHost: matches, isViewLoaded: isViewLoaded, hasWindow: hasAttachedWindow)
+        }
+    }
+    private func handleWindowAttachmentIfNeeded() {
+        _ = applyLifecycleTransition { $0.windowDidAttach(isViewLoaded: isViewLoaded, hasWindow: hasAttachedWindow) }
     }
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        hostIsActive = true
         // The window may only be attached after viewWillAppear. Restore now,
         // while the proxy closure can establish a current host identity.
-        standalone.activate()
-        refresh()
+        _ = applyLifecycleTransition { $0.viewDidAppear() }
     }
     override func viewWillDisappear(_ animated: Bool) {
         // Invalidate proxy availability before cancellation/persistence and before
         // UIKit removes the extension's window; queued keys cannot edit a host.
-        let wasActive = hostIsActive
-        if wasActive { standalone?.prepareForHostDisappearance() }
-        hostIsActive = false
-        timer?.invalidate(); timer = nil
-        if wasActive { standalone?.deactivate() }
+        _ = applyLifecycleTransition { $0.viewWillDisappear() }
         super.viewWillDisappear(animated)
     }
-    override func textWillChange(_ textInput: (any UITextInput)?) { if hostIsActive { standalone?.hostWillChange() } }
-    override func selectionWillChange(_ textInput: (any UITextInput)?) { if hostIsActive { standalone?.hostWillChange() } }
-    override func textDidChange(_ textInput: (any UITextInput)?) { if hostIsActive { standalone?.hostChanged() } }
-    override func selectionDidChange(_ textInput: (any UITextInput)?) { if hostIsActive { standalone?.hostChanged(selectionChanged: true) } }
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        _ = applyLifecycleTransition { $0.viewDidDisappear() }
+    }
+    override func textWillChange(_ textInput: (any UITextInput)?) {
+        let effect = applyLifecycleTransition {
+            $0.hostInputCallback(isViewLoaded: isViewLoaded, hasWindow: hasAttachedWindow)
+        }
+        if effect.forwardHostCallback { standalone?.hostWillChange() }
+    }
+    override func selectionWillChange(_ textInput: (any UITextInput)?) {
+        let effect = applyLifecycleTransition {
+            $0.hostInputCallback(isViewLoaded: isViewLoaded, hasWindow: hasAttachedWindow)
+        }
+        if effect.forwardHostCallback { standalone?.hostWillChange() }
+    }
+    override func textDidChange(_ textInput: (any UITextInput)?) {
+        let effect = applyLifecycleTransition {
+            $0.hostInputCallback(isViewLoaded: isViewLoaded, hasWindow: hasAttachedWindow)
+        }
+        if effect.forwardHostCallback { standalone?.hostChanged() }
+    }
+    override func selectionDidChange(_ textInput: (any UITextInput)?) {
+        let effect = applyLifecycleTransition {
+            $0.hostInputCallback(isViewLoaded: isViewLoaded, hasWindow: hasAttachedWindow)
+        }
+        if effect.forwardHostCallback { standalone?.hostChanged(selectionChanged: true) }
+    }
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
+        handleWindowAttachmentIfNeeded()
         updateKeyboardGeometry()
     }
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
         updateKeyboardGeometry()
+    }
+    private func applyLifecycleTransition(
+        _ transition: (inout KeyboardHostActivationState) -> KeyboardHostActivationState.Effect
+    ) -> KeyboardHostActivationState.Effect {
+        var next = hostLifecycle
+        let effect = transition(&next)
+        if effect.shouldPrepareDisappearance {
+            standalone?.prepareForHostDisappearance()
+        }
+        hostLifecycle = next
+        if effect.shouldStopTimer {
+            timer?.invalidate(); timer = nil
+        }
+        if effect.shouldDeactivate {
+            standalone?.deactivate()
+        }
+        if effect.shouldActivate {
+            standalone?.activate()
+        }
+        if effect.shouldRefresh {
+            refresh()
+        }
+        if effect.shouldStartTimer {
+            startRefreshTimer()
+        }
+        if let diagnostic = effect.diagnosticEvent {
+            recordLifecycle(diagnostic)
+        }
+        return effect
+    }
+    private func recordLifecycle(_ event: KeyboardLifecycleEvent.Event) {
+        let hasWindow = hasAttachedWindow
+        let hasDocumentID = hasWindow && UIKitHostDocument.identifier(of: textDocumentProxy) != nil
+        let blockReason: KeyboardLifecycleEvent.EditBlockReason =
+            hostIsActive ? (standalone?.editBlockReason ?? .none) : .hostInactive
+        KeyboardLifecycleDiagnostics.record(.init(
+            timestamp: Date(),
+            event: event,
+            hostIsActive: hostIsActive,
+            hasWindow: hasWindow,
+            hasDocumentID: hasDocumentID,
+            editBlockReason: blockReason
+        ))
     }
     private func updateKeyboardGeometry() {
         guard isViewLoaded else { return }

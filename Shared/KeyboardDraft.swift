@@ -134,6 +134,14 @@ public struct KeyboardInsertionPoint: Codable, Equatable, Sendable {
         guard snapshot.documentID != nil, !snapshot.hasSelection else { return false }
         return !hasText || !(snapshot.before ?? "").isEmpty || !(snapshot.after ?? "").isEmpty
     }
+    /// True when UIKit identifies the active document and reports no selection,
+    /// yet temporarily omits both surrounding context windows even though the
+    /// field contains text (for example after an app switch or at custom chat
+    /// editor boundaries).
+    public var hasOpaqueNonEmptyContext: Bool {
+        snapshot.documentID != nil && !snapshot.hasSelection && hasText &&
+            (snapshot.before ?? "").isEmpty && (snapshot.after ?? "").isEmpty
+    }
 }
 
 public enum KeyboardDraftTranslationPhase: String, Codable, Sendable {
