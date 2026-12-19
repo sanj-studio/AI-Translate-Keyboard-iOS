@@ -351,15 +351,16 @@ struct StandaloneKeyboardPanel: View {
 
     private var quickReceivePanel: some View {
         VStack(spacing: 4) {
-            HStack {
+            HStack(spacing: 8) {
                 Text("自动 → 中文")
                     .font(.system(size: 14, weight: .semibold))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                     .accessibilityIdentifier("quickReceive.direction")
                 if model.usesInlineHostFixture {
                     Text("离线模拟").font(.caption2).foregroundStyle(.secondary)
                 }
-                Spacer()
+                Spacer(minLength: 4)
                 Button {
                     model.quickReceive.refineWithGemini()
                 } label: {
@@ -381,7 +382,7 @@ struct StandaloneKeyboardPanel: View {
                 UserInitiatedPasteControl(model: model.quickReceive, receivePanel: true,
                                           onDelivery: model.receiveFromToolbar)
                     .disabled(!model.quickReceive.active)
-            }.frame(height: 44).padding(.horizontal, 8)
+            }.frame(minHeight: 44).padding(.horizontal, 8)
             recentReplyContent(model.quickReceive, automaticAfterPaste: true)
         }
         .padding(.top, 4)

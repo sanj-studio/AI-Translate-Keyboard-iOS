@@ -67,6 +67,16 @@ import UIKit
         case touch, callback, providerStarted, completed, failed, cancelled, layout
     }
 
+    struct DiagnosticSummary: Equatable {
+        let phase: Phase
+        let controlProvided: Bool
+        let boundsWidth: Double?
+        let boundsHeight: Double?
+        let isEnabled: Bool?
+        let windowAttached: Bool?
+        let providerCount: Int?
+    }
+
     private struct Size: Codable, Equatable {
         let width: Double?
         let height: Double?
@@ -134,6 +144,20 @@ import UIKit
     private let startedAt = ProcessInfo.processInfo.systemUptime
     private var events: [Event] = []
     private var pendingWrite: Task<Void, Never>?
+
+    var recordedSummaries: [DiagnosticSummary] {
+        events.map {
+            DiagnosticSummary(
+                phase: $0.phase,
+                controlProvided: $0.controlProvided,
+                boundsWidth: $0.control?.bounds.size.width,
+                boundsHeight: $0.control?.bounds.size.height,
+                isEnabled: $0.control?.isEnabled,
+                windowAttached: $0.control?.windowAttached,
+                providerCount: $0.providerCount
+            )
+        }
+    }
 
     /// Synchronously samples public UI values only. Encoding and disk I/O are
     /// deferred until a MainActor task yields; UIKit objects never cross actors.

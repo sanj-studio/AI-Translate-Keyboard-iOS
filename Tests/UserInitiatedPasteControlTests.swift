@@ -2,6 +2,7 @@
 import CoreTransferable
 import Foundation
 import UIKit
+import UniformTypeIdentifiers
 import SwiftUI
 import Testing
 @testable import AIChatTranslator
@@ -158,16 +159,24 @@ import Testing
         #expect(current.translatedText.isEmpty && current.requestID == nil && !current.working)
     }
 
-    /// The production SwiftUI PasteButton owns the actual native target. This
-    /// callback fixture is not a system gesture or test of framework decode time.
-    @Test func decodedDeliveryKeepsTheVisibleSystemControlInteractiveAndOwnedBySwiftUI() async throws {
+    /// The production UIKit UIPasteControl owns a keyboard-side UIPasteConfigurationSupporting
+    /// target separate from the data Receiver, and stays mounted across deliveries and epoch changes.
+    @Test func decodedDeliveryKeepsTheVisibleSystemControlInteractiveAndMounted() async throws {
         let value = model()
         let host = try await visibleHost(model: value, dynamicType: .large, category: .large)
         defer { host.close() }
         let control = try #require(findPasteControl(in: host.view), "NOT_MEASURED: production UIPasteControl was not hosted")
         let receiver = host.receiver
+        #expect(control.target != nil, "Production UIPasteControl must bind a UIPasteConfigurationSupporting target")
         #expect((control.target as AnyObject?) !== receiver,
-                "The real system paste target must remain owned by SwiftUI, not the injected data receiver")
+                "The UIPasteConfigurationSupporting target must remain separate from the injected data receiver")
+        #expect(control.configuration.displayMode == .iconAndLabel)
+        #expect(control.configuration.cornerStyle == .capsule)
+        #expect(control.configuration.baseBackgroundColor == .systemBlue)
+        #expect(control.configuration.baseForegroundColor == .white)
+        let acceptable = Set(control.target?.pasteConfiguration?.acceptableTypeIdentifiers ?? [])
+        #expect(acceptable.contains("public.plain-text") || acceptable.contains("public.utf8-plain-text"))
+        #expect(acceptable.contains("public.url"))
         #expect(control.window != nil && control.isUserInteractionEnabled)
         let scope = try #require(receiver.presentationID, "The real production onAppear must present its receiver")
         receiver.receiveFromSystem(["PUBLIC_NATIVE_DECODED_STRING"], presentationID: scope, epoch: value.nativePasteEpoch)
@@ -179,7 +188,106 @@ import Testing
         #expect(control.isUserInteractionEnabled && !value.pasting)
         #expect(value.sourceText == "PUBLIC_NATIVE_DECODED_STRING")
         #expect(value.translatedText.isEmpty && value.requestID == nil && !value.working)
+        let layoutEvents = receiver.diagnostics.recordedSummaries.filter { $0.phase == .layout && $0.controlProvided }
+        #expect(layoutEvents.contains { ($0.boundsWidth ?? 0) > 0 && ($0.boundsHeight ?? 0) > 0 && $0.windowAttached == true && $0.isEnabled != nil })
         record(control: control, host: host.view, stage: "after-decoded-delivery", dynamicType: "large")
+    }
+
+    @Test func receivePanelPasteControlConfiguresUIKitTargetDecodesProvidersAndSurvivesEpochChanges() async throws {
+        let value = model()
+        let host = try await visibleHost(model: value, dynamicType: .large, category: .large, receivePanel: true)
+        defer { host.close() }
+        let control = try #require(findPasteControl(in: host.view), "NOT_MEASURED: production UIPasteControl was not hosted")
+        let target = try #require(control.target, "Production UIPasteControl must have a target")
+        #expect(control.accessibilityIdentifier == "quickReceive.paste")
+        #expect(control.configuration.displayMode == .iconAndLabel)
+        #expect(control.configuration.cornerStyle == .fixed)
+        #expect(control.configuration.cornerRadius == 7)
+        #expect(control.configuration.baseBackgroundColor == .systemBlue)
+        #expect(control.configuration.baseForegroundColor == .white)
+        #expect(control.bounds.width >= 92 && control.bounds.height >= 36)
+        #expect(control.bounds.width + 0.5 >= control.intrinsicContentSize.width)
+        #expect(control.bounds.height + 0.5 >= control.intrinsicContentSize.height)
+
+        target.paste?(itemProviders: [NSItemProvider(object: "PUBLIC_UIKIT_TEXT สวัสดี" as NSString)])
+        for _ in 0..<50 where value.sourceText != "PUBLIC_UIKIT_TEXT สวัสดี" {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(value.sourceText == "PUBLIC_UIKIT_TEXT สวัสดี")
+
+        let link = "https://example.com/chat?id=42"
+        let webURL = try #require(URL(string: link))
+        target.paste?(itemProviders: [NSItemProvider(object: webURL as NSURL)])
+        for _ in 0..<50 where value.sourceText != link {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(value.sourceText == link)
+
+        let fileURL = try #require(URL(string: "file:///tmp/not-a-web-link.txt"))
+        target.paste?(itemProviders: [NSItemProvider(object: fileURL as NSURL)])
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(value.sourceText == link && value.notice.contains("没有可粘贴"))
+
+        target.paste?(itemProviders: [
+            NSItemProvider(object: "PUBLIC_FIRST" as NSString),
+            NSItemProvider(object: "PUBLIC_SECOND" as NSString)
+        ])
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(value.sourceText == link && value.notice.contains("多个项目"))
+
+        // Changing nativePasteEpoch must keep the exact same UIPasteControl mounted
+        // so the remote UISlotView is not destroyed/recreated, while still accepting a fresh tap.
+        let beforeEpoch = value.nativePasteEpoch
+        value.clear()
+        value.resetForSessionChange()
+        #expect(value.nativePasteEpoch != beforeEpoch)
+        try await Task.sleep(for: .milliseconds(100))
+        host.view.setNeedsLayout(); host.view.layoutIfNeeded()
+        #expect(findPasteControl(in: host.view) === control)
+
+        target.paste?(itemProviders: [NSItemProvider(object: "PUBLIC_AFTER_EPOCH_RESET" as NSString)])
+        for _ in 0..<50 where value.sourceText != "PUBLIC_AFTER_EPOCH_RESET" {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(value.sourceText == "PUBLIC_AFTER_EPOCH_RESET")
+
+        let summaries = host.receiver.diagnostics.recordedSummaries
+        #expect(summaries.contains { $0.phase == .providerStarted && $0.controlProvided && $0.providerCount == 1 })
+        #expect(summaries.contains { $0.phase == .completed && $0.controlProvided && ($0.boundsWidth ?? 0) >= 92 })
+    }
+
+    @Test func receivePanelDeliveryRejectsMixedImageTextAndAllowsWebLinkWithPreviewImage() async throws {
+        let value = model()
+        var delivered: [[String]] = []
+        let host = try await visibleHost(model: value, dynamicType: .large, category: .large, receivePanel: true) { strings, _ in
+            delivered.append(strings)
+        }
+        defer { host.close() }
+        let control = try #require(findPasteControl(in: host.view))
+        let target = try #require(control.target)
+
+        let mixedProvider = NSItemProvider(object: "Caption with photo" as NSString)
+        mixedProvider.registerDataRepresentation(forTypeIdentifier: UTType.png.identifier, visibility: .all) { completion in
+            completion(Data([0x89, 0x50, 0x4E, 0x47]), nil)
+            return nil
+        }
+        target.paste?(itemProviders: [mixedProvider])
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(delivered.isEmpty)
+        #expect(value.notice.contains("图片"))
+
+        let link = "https://example.com/share/123"
+        let linkURL = try #require(URL(string: link))
+        let linkWithPreview = NSItemProvider(object: linkURL as NSURL)
+        linkWithPreview.registerDataRepresentation(forTypeIdentifier: UTType.png.identifier, visibility: .all) { completion in
+            completion(Data([0x89, 0x50, 0x4E, 0x47]), nil)
+            return nil
+        }
+        target.paste?(itemProviders: [linkWithPreview])
+        for _ in 0..<50 where delivered.isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(delivered == [[link]])
     }
 
     /// Measures the real production adaptive row after UIKit has resolved its
@@ -230,7 +338,8 @@ import Testing
     }
 
     private func visibleHost(model: RecentReplyCoordinator, dynamicType: DynamicTypeSize,
-                             category: UIContentSizeCategory) async throws -> VisibleHost {
+                             category: UIContentSizeCategory, receivePanel: Bool = false,
+                             onDelivery: UserInitiatedPasteControl.Delivery? = nil) async throws -> VisibleHost {
         func activeScene() -> UIWindowScene? {
             UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
                 .first { $0.activationState == .foregroundActive }
@@ -244,7 +353,13 @@ import Testing
         // Render the real production row. The background measures its allocated
         // bounds and cannot supply a size or alter its padding/native control.
         let receiver = UserInitiatedPasteControl.Receiver(model: model)
-        let content = NativePasteControlRow(model: model, receiver: receiver)
+        let content = Group {
+            if receivePanel {
+                UserInitiatedPasteControl(model: model, receiver: receiver, receivePanel: true, onDelivery: onDelivery)
+            } else {
+                NativePasteControlRow(model: model, receiver: receiver)
+            }
+        }
             .background(RowBoundsProbe())
             .environment(\.dynamicTypeSize, dynamicType)
         let container = UIViewController()
