@@ -59,12 +59,40 @@ struct KeyboardToolbarPasteTrace: Codable, Sendable {
 #if canImport(UIKit)
 import UIKit
 
-/// One short-lived, content-free sample of the real system paste control.
+/// One short-lived, content-free sample of the local keyboard paste button.
 /// These events cannot establish paste authorization or count system dialogs.
-/// No pasteboard, provider, target, source text, error or credential is accepted.
+/// No pasteboard content, source text, error or credential is accepted.
 @MainActor final class PasteControlDiagnostics {
     enum Phase: String, Codable {
         case touch, callback, providerStarted, completed, failed, cancelled, layout
+    }
+
+    struct ControlMetrics: Sendable, Equatable {
+        let bounds: CGRect
+        let isEnabled: Bool
+        let windowAttached: Bool
+        let contentSizeCategory: String
+        let alpha: CGFloat
+        let hidden: Bool
+        let isUserInteractionEnabled: Bool
+
+        init(
+            bounds: CGRect,
+            isEnabled: Bool,
+            windowAttached: Bool,
+            contentSizeCategory: String,
+            alpha: CGFloat = 1,
+            hidden: Bool = false,
+            isUserInteractionEnabled: Bool? = nil
+        ) {
+            self.bounds = bounds
+            self.isEnabled = isEnabled
+            self.windowAttached = windowAttached
+            self.contentSizeCategory = contentSizeCategory
+            self.alpha = alpha
+            self.hidden = hidden
+            self.isUserInteractionEnabled = isUserInteractionEnabled ?? isEnabled
+        }
     }
 
     struct DiagnosticSummary: Equatable {
@@ -106,15 +134,15 @@ import UIKit
         let isUserInteractionEnabled: Bool
         let contentSizeCategory: String
 
-        init(_ control: UIPasteControl) {
-            bounds = Bounds(control.bounds)
-            intrinsicContentSize = Size(control.intrinsicContentSize)
-            windowAttached = control.window != nil
-            alpha = Size.finite(control.alpha)
-            hidden = control.isHidden
-            isEnabled = control.isEnabled
-            isUserInteractionEnabled = control.isUserInteractionEnabled
-            contentSizeCategory = String(control.traitCollection.preferredContentSizeCategory.rawValue.prefix(128))
+        init(_ metrics: ControlMetrics) {
+            bounds = Bounds(metrics.bounds)
+            intrinsicContentSize = Size(metrics.bounds.size)
+            windowAttached = metrics.windowAttached
+            alpha = Size.finite(metrics.alpha)
+            hidden = metrics.hidden
+            isEnabled = metrics.isEnabled
+            isUserInteractionEnabled = metrics.isUserInteractionEnabled
+            contentSizeCategory = String(metrics.contentSizeCategory.prefix(128))
         }
     }
     private struct Event: Codable {
@@ -159,17 +187,17 @@ import UIKit
         }
     }
 
-    /// Synchronously samples public UI values only. Encoding and disk I/O are
-    /// deferred until a MainActor task yields; UIKit objects never cross actors.
-    func record(phase: Phase, control: UIPasteControl?, providerCount: Int? = nil) {
+    /// Synchronously samples public UI layout metrics only. Encoding and disk
+    /// I/O are deferred until a MainActor task yields.
+    func record(phase: Phase, metrics: ControlMetrics? = nil, providerCount: Int? = nil) {
         let relative = max(0, ProcessInfo.processInfo.systemUptime - startedAt)
         events.removeAll { relative - $0.relativeSeconds >= Self.lifetime }
-        let sample = control.map(ControlSample.init)
+        let sample = metrics.map(ControlSample.init)
         let count = providerCount.map { min(1_000_000, max(0, $0)) }
         if phase == .layout, let previous = events.last(where: { $0.phase == .layout }),
            previous.control == sample, previous.providerCount == count { return }
         events.append(.init(phase: phase, relativeSeconds: relative,
-                            providerCount: count, controlProvided: control != nil, control: sample))
+                            providerCount: count, controlProvided: metrics != nil, control: sample))
         if events.count > 8 { events.removeFirst(events.count - 8) }
 
         Self.latestRecord &+= 1

@@ -8,7 +8,7 @@ public enum RecentPasteFailure: Sendable {
     case emptyOrNonText, multipleItems, unavailable, tooLong, timedOut
     var message: String {
         switch self {
-        case .emptyOrNonText: "没有可粘贴的文本。请先在聊天软件复制一条文字消息，再点系统粘贴按钮。"
+        case .emptyOrNonText: "没有可粘贴的文本。请先在聊天软件复制一条文字消息，再点粘贴。"
         case .multipleItems: "复制内容含多个项目。请每次复制一条文字消息；没有忽略或合并项目。"
         case .unavailable: "系统未能提供文本。请使用系统粘贴按钮，并按系统提示允许粘贴；未绕过授权。"
         case .tooLong: "复制内容过大，未载入或截断。请重新复制较短的一段文字。"
@@ -57,6 +57,7 @@ public enum RecentPasteFailure: Sendable {
     }
     var sourceLanguageName: String { "自动识别" }
     var targetLanguageName: String { direction.target.name }
+    var hasFullAccess: Bool { fullAccess() }
     var tooLong: Bool { sourceText.count > TranslationRequest.maxCharacters }
     private var current: Bool {
         pastedAt.map { now() >= $0.addingTimeInterval(-5) && now().timeIntervalSince($0) < Self.lifetime } == true

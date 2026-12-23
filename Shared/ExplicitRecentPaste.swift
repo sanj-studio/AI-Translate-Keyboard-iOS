@@ -32,9 +32,14 @@ struct ExplicitRecentPaste: Transferable, Sendable {
     /// original text when present; from a link preview take only its URL.
     @MainActor static func read(from board: UIPasteboard) -> String? {
         guard board.numberOfItems == 1 else { return nil }
+        if board.hasURLs, let url = board.url {
+            let rawString = board.hasStrings ? board.string : nil
+            if rawString == nil || rawString == url.absoluteString || board.hasImages {
+                return webLink(url)
+            }
+        }
         if board.hasStrings && !board.hasImages { return board.string }
-        guard board.hasURLs, let url = board.url else { return nil }
-        return webLink(url)
+        return nil
     }
 }
 #endif
