@@ -1439,7 +1439,10 @@ private struct RepeatingBackspaceKey: View {
                     accessibleTap: { model.backspace() }
                 )
             }
-            .onDisappear { model.cancelBackspacePress() }
+            .onDisappear {
+                pressed = false
+                model.cancelBackspacePress()
+            }
     }
 }
 
@@ -1452,21 +1455,27 @@ private struct BackspaceTouchSurface: UIViewRepresentable {
     func makeUIView(context: Context) -> Surface { Surface() }
 
     func updateUIView(_ view: Surface, context: Context) {
+        view.down = down; view.up = up; view.accessibleTap = accessibleTap
         if !enabled { view.finish(false) }
         view.isEnabled = enabled
-        view.down = down; view.up = up; view.accessibleTap = accessibleTap
     }
 
     static func dismantleUIView(_ view: Surface, coordinator: ()) { view.finish(false) }
 
     final class Surface: UIControl {
+        private static let trackingTolerance: CGFloat = 24
         var down: (() -> Void)?
         var up: ((Bool) -> Void)?
         var accessibleTap: (() -> Void)?
         private var pressed = false
 
+        private var trackingBounds: CGRect {
+            bounds.insetBy(dx: -Self.trackingTolerance, dy: -Self.trackingTolerance)
+        }
+
         override init(frame: CGRect) {
             super.init(frame: frame)
+            isExclusiveTouch = true
             isAccessibilityElement = true
             accessibilityIdentifier = "draft.backspace"
             accessibilityLabel = "删除"
@@ -1483,7 +1492,7 @@ private struct BackspaceTouchSurface: UIViewRepresentable {
         }
 
         override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
-            guard pressed, bounds.contains(touch.location(in: self)) else {
+            guard pressed, trackingBounds.contains(touch.location(in: self)) else {
                 finish(false)
                 return false
             }
@@ -1491,7 +1500,7 @@ private struct BackspaceTouchSurface: UIViewRepresentable {
         }
 
         override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
-            finish(touch.map { bounds.contains($0.location(in: self)) } == true)
+            finish(touch.map { trackingBounds.contains($0.location(in: self)) } == true)
         }
 
         override func cancelTracking(with event: UIEvent?) { finish(false) }

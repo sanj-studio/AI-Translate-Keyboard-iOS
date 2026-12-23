@@ -35,7 +35,13 @@ import UIKit
         var onMarkSelectionProbe: (() -> Void)?
         var opaqueMarkInEmptyHost = false
         var omitMarkFromContextAfterCommit = false
-        var hasText: Bool { !text.isEmpty || selection != nil || (opaqueMarkInEmptyHost && !marked.isEmpty) }
+        var frozenReadback: (before: String?, after: String?, hasText: Bool)?
+        var multiCharDeleteTokens: [String] = []
+        var onDeleteBackward: (() -> Void)?
+        var hasText: Bool {
+            if let frozenReadback { return frozenReadback.hasText }
+            return !text.isEmpty || selection != nil || (opaqueMarkInEmptyHost && !marked.isEmpty)
+        }
         var documentInputMode: UITextInputMode? { nil }
         var selectedText: String? {
             if let selectionRange {
@@ -46,6 +52,7 @@ import UIKit
             return !marked.isEmpty && (markReportedAsSelection || explicitlySelected) ? marked : selection
         }
         var documentContextBeforeInput: String? {
+            if let frozenReadback { return frozenReadback.before }
             if opaqueMarkInEmptyHost && text.isEmpty { return nil }
             if omitMarkFromContextAfterCommit && writes > 0 { return text }
             if markReportedAsSelection { return text }
@@ -61,6 +68,7 @@ import UIKit
             return String(contextLimit.map { left.suffix($0) } ?? left) + marked
         }
         var documentContextAfterInput: String? {
+            if let frozenReadback { return frozenReadback.after }
             if opaqueMarkInEmptyHost && text.isEmpty { return nil }
             let right = text.dropFirst(selectionRange?.upperBound ?? caret ?? text.count)
             return String(contextLimit.map { right.prefix($0) } ?? right)
@@ -81,10 +89,21 @@ import UIKit
         func deleteBackward() {
             deletes += 1
             let offset = caret ?? text.count
-            let range = selectionRange ?? max(0, offset - 1)..<offset
+            let range: Range<Int>
+            if let selectionRange {
+                range = selectionRange
+            } else {
+                let left = String(text.prefix(offset))
+                if let token = multiCharDeleteTokens.first(where: { left.hasSuffix($0) }) {
+                    range = max(0, offset - token.count)..<offset
+                } else {
+                    range = max(0, offset - 1)..<offset
+                }
+            }
             text = String(text.prefix(range.lowerBound)) + text.dropFirst(range.upperBound)
             if caret != nil || selectionRange != nil { caret = range.lowerBound }
             selectionRange = nil
+            onDeleteBackward?()
         }
         func adjustTextPosition(byCharacterOffset offset: Int) {
             caret = max(0, min(text.count, (caret ?? text.count) + offset))
@@ -1795,11 +1814,12 @@ import UIKit
         #expect(host.text == "甲乙丙丁戊己庚辛壬癸" && host.deletes == 1)
 
         model.beginBackspacePress()
+        #expect(host.deletes == 2)
         try await Task.sleep(for: .milliseconds(220))
-        #expect(host.deletes == 1)
+        #expect(host.deletes == 2)
         try await Task.sleep(for: .milliseconds(460))
         let count = host.deletes
-        #expect(count >= 3)
+        #expect(count >= 4)
         model.finishBackspacePress(acceptTap: true)
         try await Task.sleep(for: .milliseconds(180))
         #expect(host.deletes == count)
@@ -1811,14 +1831,157 @@ import UIKit
         #expect(model.compositionText.isEmpty && host.deletes == count)
 
         model.beginBackspacePress()
+        #expect(host.deletes == count + 1)
         focused = other; model.hostChanged(selectionChanged: true)
         try await Task.sleep(for: .milliseconds(540))
         model.finishBackspacePress(acceptTap: true)
-        #expect(other.text == "不删" && other.deletes == 0 && host.deletes == count)
+        #expect(other.text == "不删" && other.deletes == 0 && host.deletes == count + 1)
 
         model.beginBackspacePress(); model.deactivate()
+        #expect(other.deletes == 1 && other.text == "不")
         try await Task.sleep(for: .milliseconds(520))
-        #expect(other.deletes == 0)
+        #expect(other.deletes == 1 && other.text == "不")
+    }
+
+    @Test func heldBackspaceSurvivesAsyncXPCReadbackLagAndDelayedHostCallbacks() async throws {
+        try Host.installObjectiveCGetter()
+        let host = Host(), local = try store()
+        defer { try? FileManager.default.removeItem(at: local.directory) }
+        host.text = "甲乙丙丁戊己庚辛"
+        host.frozenReadback = (before: host.text, after: "", hasText: true)
+        let model = StandaloneKeyboardCoordinator(proxy: { host }, fullAccess: { false }, localStore: local)
+        var pendingFlushes: [Task<Void, Never>] = []
+        defer { pendingFlushes.forEach { $0.cancel() } }
+        host.onDeleteBackward = {
+            let snapshotText = host.text
+            let task = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(45))
+                guard !Task.isCancelled else { return }
+                model.hostWillChange()
+                host.frozenReadback = (before: snapshotText, after: "", hasText: !snapshotText.isEmpty)
+                model.hostChanged()
+                model.hostChanged(selectionChanged: true)
+            }
+            pendingFlushes.append(task)
+        }
+
+        model.activate()
+        model.beginBackspacePress()
+        #expect(host.deletes == 1 && host.text == "甲乙丙丁戊己庚")
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(3))
+        while !host.text.isEmpty, clock.now < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(host.text.isEmpty)
+        try await Task.sleep(for: .milliseconds(260))
+        let settledDeletes = host.deletes
+        try await Task.sleep(for: .milliseconds(260))
+        model.finishBackspacePress(acceptTap: true)
+        #expect(host.deletes == settledDeletes && settledDeletes <= 10)
+    }
+
+    @Test func heldBackspaceDeletesMultiCharacterEmojiTokensContinuously() async throws {
+        try Host.installObjectiveCGetter()
+        let host = Host(), local = try store()
+        defer { try? FileManager.default.removeItem(at: local.directory) }
+        host.text = "你好[微笑][大哭]"
+        host.multiCharDeleteTokens = ["[微笑]", "[大哭]"]
+        let model = StandaloneKeyboardCoordinator(proxy: { host }, fullAccess: { false }, localStore: local)
+        model.activate()
+        model.beginBackspacePress()
+        #expect(host.text == "你好[微笑]" && host.deletes == 1)
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(2))
+        while !host.text.isEmpty, clock.now < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        try await Task.sleep(for: .milliseconds(220))
+        model.finishBackspacePress(acceptTap: true)
+        #expect(host.text.isEmpty && host.deletes == 4)
+    }
+
+    @Test func heldBackspaceWorksWithNilDocumentIdentifierAndStopsWhenEmptyOrDetached() async throws {
+        try Host.installObjectiveCGetter()
+        let host = Host(), local = try store()
+        defer { try? FileManager.default.removeItem(at: local.directory) }
+        host.rawIdentifier = nil
+        host.text = "abcdef"
+        var attached: Host? = host
+        let model = StandaloneKeyboardCoordinator(proxy: { attached }, fullAccess: { false }, localStore: local)
+        model.activate()
+        model.beginBackspacePress()
+        #expect(host.text == "abcde" && host.deletes == 1)
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(2))
+        while !host.text.isEmpty, clock.now < deadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        try await Task.sleep(for: .milliseconds(220))
+        model.finishBackspacePress(acceptTap: true)
+        #expect(host.text.isEmpty && host.deletes == 6)
+
+        host.text = "123456"
+        host.deletes = 0
+        model.beginBackspacePress()
+        #expect(host.deletes == 1)
+        attached = nil
+        model.hostChanged(selectionChanged: true)
+        try await Task.sleep(for: .milliseconds(520))
+        model.finishBackspacePress(acceptTap: true)
+        #expect(host.deletes == 1 && host.text == "12345")
+    }
+
+    @Test func heldBackspaceStopsImmediatelyOnEmptyHostSelectionRightContextEditOrDisappearance() async throws {
+        try Host.installObjectiveCGetter()
+        let host = Host(), local = try store()
+        defer { try? FileManager.default.removeItem(at: local.directory) }
+        let model = StandaloneKeyboardCoordinator(proxy: { host }, fullAccess: { false }, localStore: local)
+        model.activate()
+
+        // Already empty host: never issues empty deletes.
+        host.text = ""
+        model.beginBackspacePress()
+        try await Task.sleep(for: .milliseconds(500))
+        model.finishBackspacePress(acceptTap: true)
+        #expect(host.deletes == 0)
+
+        // Unexpected selection during hold stops immediately.
+        host.text = "甲乙丙丁戊"
+        host.deletes = 0
+        model.beginBackspacePress()
+        #expect(host.deletes == 1 && host.text == "甲乙丙丁")
+        host.selection = "丙丁"
+        model.hostChanged(selectionChanged: true)
+        try await Task.sleep(for: .milliseconds(520))
+        model.finishBackspacePress(acceptTap: true)
+        #expect(host.deletes == 1 && host.text == "甲乙丙丁")
+        host.selection = nil
+        model.hostChanged(selectionChanged: true)
+
+        // External right-context edit during hold stops immediately.
+        host.text = "甲乙丙丁保留"
+        host.caret = 4
+        host.deletes = 0
+        model.beginBackspacePress()
+        #expect(host.deletes == 1 && host.text == "甲乙丙保留")
+        host.text = "甲乙丙改动"
+        host.caret = 3
+        model.hostChanged()
+        try await Task.sleep(for: .milliseconds(520))
+        model.finishBackspacePress(acceptTap: true)
+        #expect(host.deletes == 1 && host.text == "甲乙丙改动")
+
+        // Host disappearance stops immediately.
+        host.text = "甲乙丙丁戊"
+        host.caret = nil
+        host.deletes = 0
+        model.beginBackspacePress()
+        #expect(host.deletes == 1)
+        model.prepareForHostDisappearance()
+        try await Task.sleep(for: .milliseconds(520))
+        model.finishBackspacePress(acceptTap: true)
+        #expect(host.deletes == 1 && host.text == "甲乙丙丁")
     }
 }
 #endif

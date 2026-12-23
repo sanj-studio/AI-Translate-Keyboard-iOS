@@ -209,10 +209,17 @@ enum KeyboardReturnAction: Equatable {
         let id = UUID()
         let state: KeyboardInteractionState
         let startedWithComposition: Bool
+        var documentID: UUID?
         var point: KeyboardInsertionPoint?
+        var baselineAfter: String?
         var repeated = false
-        var opaqueReadback: (generation: UInt64, deadline: ContinuousClock.Instant)?
+        var emptyLeftProbe: (generation: UInt64, deadline: ContinuousClock.Instant)?
     }
+    private static let backspaceInitialDelay = Duration.milliseconds(380)
+    private static let backspaceSlowInterval = Duration.milliseconds(85)
+    private static let backspaceAccelerateAfter = Duration.milliseconds(900)
+    private static let backspaceFastInterval = Duration.milliseconds(35)
+    private static let backspaceEmptyLeftProbeWindow = Duration.milliseconds(160)
     @ObservationIgnored private var hostTextChangeGeneration: UInt64 = 0
     @ObservationIgnored private var backspacePress: BackspacePress?
     @ObservationIgnored private var backspaceTask: Task<Void, Never>?
@@ -1173,32 +1180,88 @@ enum KeyboardReturnAction: Equatable {
     }
     func beginBackspacePress() {
         guard backspacePress == nil, canEdit, !quickReceivePresented else { return }
-        let point = state == .hostEditing ? (try? currentPoint()) : nil
-        guard state != .hostEditing || point != nil else { return }
-        let press = BackspacePress(state: state, startedWithComposition: hasComposition, point: point)
+        let initialState = state
+        let startedWithComposition = hasComposition
+        var initialPoint: KeyboardInsertionPoint?
+        var initialDocumentID: UUID?
+        var baselineAfter: String?
+
+        if initialState == .hostEditing {
+            guard let point = try? currentPoint() else { return }
+            if !startedWithComposition {
+                if Self.isConfirmedEmptyHost(point) { return }
+                guard point.snapshot.documentID != nil || !point.snapshot.hasSelection else { return }
+            }
+            initialPoint = point
+            initialDocumentID = point.snapshot.documentID
+            baselineAfter = point.snapshot.after ?? ""
+        }
+
+        let initialHadEmptyLeft = initialState == .hostEditing && !startedWithComposition &&
+            (initialPoint?.snapshot.before?.isEmpty != false)
+        let revisionBefore = draft.revision
+        let compositionBefore = compositionText
+        let generationBefore = hostTextChangeGeneration
+
+        backspace(expectedHostPoint: initialPoint)
+
+        guard canEdit, !quickReceivePresented, state == initialState else { return }
+        if startedWithComposition {
+            guard hasComposition, compositionText != compositionBefore else { return }
+        } else if initialState == .aiComposing {
+            guard draft.revision != revisionBefore, draft.insertionOffsetUTF16 > 0 else { return }
+        }
+
+        var press = BackspacePress(
+            state: initialState,
+            startedWithComposition: startedWithComposition,
+            documentID: initialDocumentID,
+            point: initialPoint,
+            baselineAfter: baselineAfter
+        )
+
+        if initialState == .hostEditing {
+            guard let after = try? currentPoint() else { return }
+            if let expectedID = press.documentID, after.snapshot.documentID != expectedID { return }
+            if press.documentID == nil, let observedID = after.snapshot.documentID {
+                press.documentID = observedID
+            }
+            guard !after.snapshot.hasSelection,
+                  Self.bytesEqual(after.snapshot.after ?? "", press.baselineAfter ?? "") else { return }
+            if !startedWithComposition {
+                if Self.isConfirmedEmptyHost(after) { return }
+                if initialHadEmptyLeft, after.snapshot.before?.isEmpty != false,
+                   hostTextChangeGeneration == generationBefore {
+                    press.emptyLeftProbe = (generationBefore, .now.advanced(by: Self.backspaceEmptyLeftProbeWindow))
+                }
+            }
+            press.point = after
+        }
+
         backspacePress = press
-        backspaceTask = Task { [weak self] in
+        let pressID = press.id
+        backspaceTask = Task { @MainActor [weak self] in
             do {
-                try await Task.sleep(for: .milliseconds(450))
+                try await Task.sleep(for: Self.backspaceInitialDelay)
                 let clock = ContinuousClock()
-                let accelerateAt = clock.now.advanced(by: .milliseconds(900))
+                let accelerateAt = clock.now.advanced(by: Self.backspaceAccelerateAfter)
                 while !Task.isCancelled {
-                    guard self?.repeatBackspace(press.id) == true else {
-                        if self?.backspacePress?.id == press.id { self?.cancelBackspacePress() }
+                    guard self?.repeatBackspace(pressID) == true else {
+                        if self?.backspacePress?.id == pressID { self?.cancelBackspacePress() }
                         return
                     }
-                    try await Task.sleep(for: .milliseconds(clock.now < accelerateAt ? 85 : 34))
+                    let interval = clock.now < accelerateAt
+                        ? Self.backspaceSlowInterval
+                        : Self.backspaceFastInterval
+                    try await Task.sleep(for: interval)
                 }
             } catch { return }
         }
     }
 
     func finishBackspacePress(acceptTap: Bool) {
-        let press = backspacePress
+        _ = acceptTap
         cancelBackspacePress()
-        if acceptTap, let press, !press.repeated, backspaceScopeMatches(press) {
-            backspace(expectedHostPoint: press.point)
-        }
     }
 
     func cancelBackspacePress() {
@@ -1207,101 +1270,164 @@ enum KeyboardReturnAction: Equatable {
         backspacePress = nil
     }
 
-    private func backspaceScopeMatches(_ press: BackspacePress) -> Bool {
-        guard canEdit, !quickReceivePresented, press.state == state,
-              press.startedWithComposition == hasComposition else { return false }
-        return state != .hostEditing || (try? currentPoint()) == press.point
+    private static func isConfirmedEmptyHost(_ point: KeyboardInsertionPoint) -> Bool {
+        !point.hasText &&
+        (point.snapshot.before ?? "").isEmpty &&
+        (point.snapshot.after ?? "").isEmpty &&
+        !point.snapshot.hasSelection
     }
 
-    private func reconcileOpaqueBackspaceReadback() -> Bool {
-        guard var press = backspacePress, let pending = press.opaqueReadback,
-              canEdit, !quickReceivePresented, state == press.state, !hasComposition,
-              let old = press.point, let current = try? currentPoint(),
-              current.snapshot.documentID == old.snapshot.documentID, !current.snapshot.hasSelection,
-              (old.snapshot.after ?? "").utf8.elementsEqual((current.snapshot.after ?? "").utf8) else { return false }
-        // A late snapshot can reveal the left window after a verified delete.
-        // During the wait never write at the new point until UIKit reports a
-        // text change. Focus and selection changes are still hard stops.
-        if hostTextChangeGeneration != pending.generation {
-            press.point = current
-            backspacePress = press
+    private static func bytesEqual(_ lhs: String, _ rhs: String) -> Bool {
+        lhs.utf8.elementsEqual(rhs.utf8)
+    }
+
+    private func reconcileActiveBackspacePress() {
+        guard var press = backspacePress else { return }
+        guard canEdit, !quickReceivePresented, press.state == state,
+              press.startedWithComposition == hasComposition else {
+            cancelBackspacePress()
+            return
         }
-        return true
+        guard press.state == .hostEditing else { return }
+        guard let current = try? currentPoint(),
+              !current.snapshot.hasSelection,
+              Self.bytesEqual(current.snapshot.after ?? "", press.baselineAfter ?? "") else {
+            cancelBackspacePress()
+            return
+        }
+        if let expectedID = press.documentID {
+            guard current.snapshot.documentID == expectedID else {
+                cancelBackspacePress()
+                return
+            }
+        } else if let observedID = current.snapshot.documentID {
+            press.documentID = observedID
+        }
+        if !press.startedWithComposition, Self.isConfirmedEmptyHost(current) {
+            cancelBackspacePress()
+            return
+        }
+        press.point = current
+        backspacePress = press
     }
 
     private func repeatBackspace(_ id: UUID) -> Bool {
-        if backspacePress?.id == id, backspacePress?.opaqueReadback != nil,
-           !reconcileOpaqueBackspaceReadback() { return false }
         guard var press = backspacePress, press.id == id else { return false }
-        if let pending = press.opaqueReadback, hostTextChangeGeneration == pending.generation {
-            if ContinuousClock.now < pending.deadline { return true }
+        guard canEdit, !quickReceivePresented, press.state == state,
+              press.startedWithComposition == hasComposition else {
+            cancelBackspacePress()
             return false
         }
-        guard backspaceScopeMatches(press) else {
-            cancelBackspacePress(); return false
+
+        if press.state == .hostEditing {
+            guard let current = try? currentPoint(),
+                  !current.snapshot.hasSelection,
+                  Self.bytesEqual(current.snapshot.after ?? "", press.baselineAfter ?? "") else {
+                cancelBackspacePress()
+                return false
+            }
+            if let expectedID = press.documentID {
+                guard current.snapshot.documentID == expectedID else {
+                    cancelBackspacePress()
+                    return false
+                }
+            } else if let observedID = current.snapshot.documentID {
+                press.documentID = observedID
+            }
+
+            if press.startedWithComposition {
+                guard hasComposition else {
+                    cancelBackspacePress()
+                    return false
+                }
+            } else {
+                if Self.isConfirmedEmptyHost(current) {
+                    cancelBackspacePress()
+                    return false
+                }
+                if let pending = press.emptyLeftProbe {
+                    let leftRevealed = !(current.snapshot.before ?? "").isEmpty
+                    let textChanged = hostTextChangeGeneration != pending.generation
+                    if leftRevealed || textChanged {
+                        press.emptyLeftProbe = nil
+                    } else if ContinuousClock.now < pending.deadline {
+                        press.point = current
+                        backspacePress = press
+                        return true
+                    } else {
+                        cancelBackspacePress()
+                        return false
+                    }
+                }
+            }
+
+            let hadEmptyLeft = !press.startedWithComposition && (current.snapshot.before?.isEmpty != false)
+            let compositionBefore = compositionText
+            let generationBefore = hostTextChangeGeneration
+            press.point = current
+            press.repeated = true
+            backspacePress = press
+
+            backspace(expectedHostPoint: current)
+
+            guard var updated = backspacePress, updated.id == id,
+                  canEdit, !quickReceivePresented, state == .hostEditing else {
+                return false
+            }
+            if updated.startedWithComposition {
+                guard hasComposition, compositionText != compositionBefore else {
+                    cancelBackspacePress()
+                    return false
+                }
+            }
+            guard let after = try? currentPoint(),
+                  !after.snapshot.hasSelection,
+                  Self.bytesEqual(after.snapshot.after ?? "", updated.baselineAfter ?? "") else {
+                cancelBackspacePress()
+                return false
+            }
+            if let expectedID = updated.documentID, after.snapshot.documentID != expectedID {
+                cancelBackspacePress()
+                return false
+            }
+            if !updated.startedWithComposition {
+                if Self.isConfirmedEmptyHost(after) {
+                    cancelBackspacePress()
+                    return false
+                }
+                if hadEmptyLeft, after.snapshot.before?.isEmpty != false,
+                   hostTextChangeGeneration == generationBefore {
+                    updated.emptyLeftProbe = (generationBefore, .now.advanced(by: Self.backspaceEmptyLeftProbeWindow))
+                } else {
+                    updated.emptyLeftProbe = nil
+                }
+            }
+            updated.point = after
+            backspacePress = updated
+            return true
         }
-        press.opaqueReadback = nil
-        press.repeated = true
-        backspacePress = press
+
         if press.startedWithComposition {
-            guard hasComposition else { return false }
-        } else if let point = press.point {
-            guard point.snapshot.documentID != nil, !point.snapshot.hasSelection else { return false }
-            if point.snapshot.before?.isEmpty != false {
-                // UIKit can hide the left window at a sentence boundary. An
-                // hold may issue one Backspace at this exact caret. At a
-                // true document start it yields no progress and stops.
-                guard point.hasText else { return false }
+            guard hasComposition else {
+                cancelBackspacePress()
+                return false
             }
         } else {
-            guard draft.insertionOffsetUTF16 > 0 else { return false }
+            guard draft.insertionOffsetUTF16 > 0 else {
+                cancelBackspacePress()
+                return false
+            }
         }
-        let revision = draft.revision, composition = compositionText
-        let generation = hostTextChangeGeneration
-        backspace(expectedHostPoint: press.point)
+        let revisionBefore = draft.revision
+        let compositionBefore = compositionText
+        press.repeated = true
+        backspacePress = press
+        backspace(expectedHostPoint: nil)
         guard backspacePress?.id == id else { return false }
-        if press.state == .hostEditing {
-            guard let after = try? currentPoint(), after.snapshot.documentID == press.point?.snapshot.documentID else {
-                cancelBackspacePress(); return false
-            }
-            if !press.startedWithComposition, let before = press.point {
-                if before == after, before.snapshot.before?.isEmpty != false {
-                    // Some hosts keep both proxy windows unchanged across a
-                    // real delete. Wait for a text-change callback before the
-                    // next write; a no-op at the start yields no confirmation.
-                    backspacePress?.opaqueReadback = (generation, .now.advanced(by: .milliseconds(160)))
-                    return true
-                }
-                guard Self.matchesHeldDeletion(from: before, to: after) else { return false }
-            }
-            backspacePress?.point = after
-            return !press.startedWithComposition || compositionText != composition
+        if press.startedWithComposition {
+            return hasComposition && compositionText != compositionBefore
         }
-        return revision != draft.revision
-    }
-
-    private static func matchesHeldDeletion(from before: KeyboardInsertionPoint, to after: KeyboardInsertionPoint) -> Bool {
-        guard !after.snapshot.hasSelection,
-              (before.snapshot.after ?? "").utf8.elementsEqual((after.snapshot.after ?? "").utf8) else { return false }
-        let old = before.snapshot.before ?? ""
-        let retained = old.dropLast()
-        let current = after.snapshot.before ?? ""
-        // When the window was opaque, require visible progress before any
-        // further repeat. Do not reposition the caret to obtain context.
-        if old.isEmpty { return !current.isEmpty }
-        if current.isEmpty { return true }
-        // A clipped window can acquire one earlier character. It may even
-        // look identical when the deleted characters repeat.
-        func sharesTail(_ expected: some Collection<UInt8>) -> Bool {
-            let overlap = min(expected.count, current.utf8.count)
-            return (overlap > 0 || expected.isEmpty) &&
-                current.utf8.suffix(overlap).elementsEqual(expected.suffix(overlap))
-        }
-        if sharesTail(retained.utf8) { return true }
-        // Some host editors remove one scalar of an emoji cluster per delete.
-        let scalarRetained = old.unicodeScalars.dropLast()
-        let expected = String(scalarRetained)
-        return sharesTail(expected.utf8)
+        return draft.revision != revisionBefore && draft.insertionOffsetUTF16 > 0
     }
 
     func backspace(expectedHostPoint: KeyboardInsertionPoint? = nil) {
@@ -2204,9 +2330,7 @@ enum KeyboardReturnAction: Equatable {
     func hostWillChange() {
         guard !applying else { return }
         emailDomains.invalidate()
-        if let press = backspacePress, !backspaceScopeMatches(press), !reconcileOpaqueBackspaceReadback() {
-            cancelBackspacePress()
-        }
+        reconcileActiveBackspacePress()
         hostChangeCount &+= 1
         discardUnboundComposition()
         closeQuickReceive()
@@ -2385,6 +2509,7 @@ enum KeyboardReturnAction: Equatable {
             // new clipboard-reopen event. Restore presentation only; activate()
             // owns the one-shot clipboard generation check.
             quickReceivePresented = true
+            cancelBackspacePress()
         }
         hostHasText = snapshot?.hasText == true
         emailDomains.refresh(at: snapshot, activeDocumentID: lifecycle.activeDocumentID, canOffer: canOfferEmailDomains)
