@@ -40,7 +40,11 @@ enum KeyboardReturnAction: Equatable {
     private(set) var englishShift = EnglishKeyboardShift()
     var letterShifted: Bool { english ? englishShift.usesUppercase : caps }
     var layout = "letters"
-    var languagePicker = false
+    var languagePicker = false {
+        didSet {
+            if languagePicker { clearSentTranslationForSpeech() }
+        }
+    }
     var languageSelection: KeyboardLanguageField = .target
     var otherLanguages = false
     var interaction = KeyboardInteraction()
@@ -69,6 +73,17 @@ enum KeyboardReturnAction: Equatable {
     }
     private(set) var inlineSendNotice: String?
     private(set) var retainedInlineTranslation: RetainedInlineTranslation?
+
+    struct SpokenSendTranslation: Equatable {
+        let id: UUID
+        let text: String
+        let languageCode: String?
+        let words: [KeyboardSpeechWord]
+        fileprivate let point: KeyboardInsertionPoint
+    }
+
+    let speech: KeyboardSpeechSynthesizer
+    private(set) var lastSentTranslation: SpokenSendTranslation?
     @ObservationIgnored private var verifiedHostField: HostTranslationRange?
     @ObservationIgnored private var inlineAnchor: HostTranslationRange?
     @ObservationIgnored private var inlinePreparation: Task<Void, Never>?
@@ -180,6 +195,7 @@ enum KeyboardReturnAction: Equatable {
         }
         retainedInlineTranslation = nil
         inlineSendNotice = nil
+        clearSentTranslationForSpeech()
         do {
             let anchor = try HostEditingAnchor(point: point)
             try commitHostText(domain, anchor: anchor, expectedPoint: point)
@@ -275,7 +291,8 @@ enum KeyboardReturnAction: Equatable {
          recordLifecycleEvent: @escaping (KeyboardLifecycleEvent) -> Void = KeyboardLifecycleDiagnostics.record,
          now: @escaping () -> Date = { Date() },
          readSendSettings: @escaping () throws -> TranslationSettings = { try SharedStore.live().settings() },
-         inlineTranslator: (@MainActor (TranslationRequest) async throws -> TranslationResult)? = nil) {
+         inlineTranslator: (@MainActor (TranslationRequest) async throws -> TranslationResult)? = nil,
+         speech: KeyboardSpeechSynthesizer? = nil) {
         self.proxy = proxy; self.fullAccessProvider = fullAccess
         self.nativeHostComposition = nativeHostComposition
         self.readClipboardForExplicitEntry = readClipboardForExplicitEntry
@@ -285,6 +302,7 @@ enum KeyboardReturnAction: Equatable {
         self.now = now
         self.readSendSettings = readSendSettings
         self.inlineTranslator = inlineTranslator
+        self.speech = speech ?? KeyboardSpeechSynthesizer()
         self.recent = recentCoordinator ?? RecentReplyCoordinator(fullAccess: fullAccess)
         let isFixture = Self.isInputLabFixture
         self.quickReceive = quickReceiveCoordinator ?? RecentReplyCoordinator(settings: {
@@ -366,6 +384,8 @@ enum KeyboardReturnAction: Equatable {
         // Recheck UIKit immediately before the native callback can start a request.
         syncQuickReceiveScope(try? currentPoint())
         guard quickReceive.receiveAndTranslate(strings, epoch: epoch, startedAt: startedAt) else { return }
+        clearSentTranslationForSpeech()
+        speech.stopSpeakingIfMatching { $0.isReceive }
         semanticEmojiOffer = nil
         quickReceivePresented = true
     }
@@ -373,6 +393,7 @@ enum KeyboardReturnAction: Equatable {
     func openQuickReceive() {
         let startedAt = DispatchTime.now()
         guard canShowQuickReceive, !quickReceivePresented else { return }
+        clearSentTranslationForSpeech()
         semanticEmojiOffer = nil
         cancelBackspacePress()
         syncQuickReceiveScope(try? currentPoint())
@@ -397,7 +418,53 @@ enum KeyboardReturnAction: Equatable {
 
     func closeQuickReceive() {
         quickReceivePresented = false
+        speech.stopSpeakingIfMatching { $0.isReceive }
         quickReceive.resetForSessionChange()
+    }
+
+    private func recordSentTranslationForSpeech(_ text: String, languageCode: String?, at point: KeyboardInsertionPoint) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedLanguage = KeyboardSpeechTokenizer.resolveSpeechLanguageCode(languageCode: languageCode, text: trimmed)
+        let words = KeyboardSpeechTokenizer.words(in: trimmed, languageCode: resolvedLanguage)
+        guard !trimmed.isEmpty, !words.isEmpty else {
+            clearSentTranslationForSpeech()
+            return
+        }
+        lastSentTranslation = SpokenSendTranslation(id: UUID(), text: trimmed, languageCode: resolvedLanguage,
+                                                    words: words, point: point)
+    }
+
+    func clearSentTranslationForSpeech() {
+        lastSentTranslation = nil
+        speech.stopSpeakingIfMatching { $0.isSend }
+    }
+
+    func speakSentWord(_ word: KeyboardSpeechWord) {
+        guard let sent = lastSentTranslation, sent.words.contains(word) else { return }
+        speech.speakWord(word.text, contextLanguageCode: sent.languageCode, highlight: .sendWord(word.id))
+    }
+
+    func speakSentSentence() {
+        guard let sent = lastSentTranslation else { return }
+        speech.speakSentence(sent.text, languageCode: sent.languageCode, highlight: .sendSentence)
+    }
+
+    func speakReceiveWord(_ word: String, segmentID: Int, contextLanguageCode: String?, isTranslation: Bool) {
+        let highlight: KeyboardSpeechHighlight = isTranslation
+            ? .receiveTranslationWord(segmentID)
+            : .receiveSourceWord(segmentID)
+        speech.speakWord(word, contextLanguageCode: contextLanguageCode, highlight: highlight)
+    }
+
+    func speakReceiveSentence(_ text: String, languageCode: String?, isTranslation: Bool) {
+        let highlight: KeyboardSpeechHighlight = isTranslation
+            ? .receiveTranslationSentence
+            : .receiveSourceSentence
+        speech.speakSentence(text, languageCode: languageCode, highlight: highlight)
+    }
+
+    func stopSpeaking() {
+        speech.stopSpeaking()
     }
 
     var sourceLanguage: TranslationLanguage { settings.source }
@@ -488,6 +555,7 @@ enum KeyboardReturnAction: Equatable {
             hostMarkPresented = false
             discardUnboundComposition()
             clearInlineSession()
+            speech.stopSpeaking()
             temporaryHostDocumentID = nil
             invalidateHostUndo()
             lastHostWord = ""
@@ -737,6 +805,7 @@ enum KeyboardReturnAction: Equatable {
     }
     private func stopWork() {
         retainedInlineTranslation = nil
+        clearSentTranslationForSpeech()
         inlineVisibleOffer = nil
         inlinePreparation?.cancel(); inlinePreparation = nil
         run = nil; sendCandidates.cancel(); interaction.translationFailed()
@@ -789,6 +858,7 @@ enum KeyboardReturnAction: Equatable {
     @discardableResult private func applyTypedInput(_ key: String) -> Bool {
         retainedInlineTranslation = nil
         inlineSendNotice = nil
+        clearSentTranslationForSpeech()
         guard canEdit else {
             recordCoordinatorLifecycle(.inputBlocked)
             notice = "请先结束预览、处理保存冲突或核对上次写入；原文保留。"
@@ -819,6 +889,7 @@ enum KeyboardReturnAction: Equatable {
         if let previous = pendingToolbarPaste { finishToolbarPaste(previous.id, .superseded) }
         retainedInlineTranslation = nil
         inlineSendNotice = nil
+        clearSentTranslationForSpeech()
         let point = try? currentPoint()
         let issue = toolbarPastePreflight(at: point)
         let paste = ToolbarPaste(clickedAt: clickedAt, started: started, initial: point, atClick: toolbarPasteSample(at: point),
@@ -1015,6 +1086,7 @@ enum KeyboardReturnAction: Equatable {
         else { caps.toggle() }
     }
     func chooseSemanticEmoji(_ emoji: String, offerID: UUID) {
+        clearSentTranslationForSpeech()
         guard let offer = semanticEmojiOffer, offer.id == offerID, offer.values.contains(emoji) else { return }
         semanticEmojiOffer = nil
         guard canEdit, !hasComposition, !quickReceivePresented, !languagePicker, !inlineWorking else { return }
@@ -1046,6 +1118,7 @@ enum KeyboardReturnAction: Equatable {
 
     func insertEmoji(_ emoji: String, at expectedPoint: KeyboardInsertionPoint? = nil) {
         retainedInlineTranslation = nil
+        clearSentTranslationForSpeech()
         guard canEdit else { return }
         semanticEmojiOffer = nil
         do {
@@ -1113,6 +1186,7 @@ enum KeyboardReturnAction: Equatable {
     }
     func choose(_ index: Int, generation: UUID? = nil, isExplicit: Bool = true) {
         inlineSendNotice = nil
+        clearSentTranslationForSpeech()
         if let generation, generation != candidateGeneration { return }
         guard canEdit else { return }
         if english { chooseEnglish(index); return }
@@ -1179,6 +1253,7 @@ enum KeyboardReturnAction: Equatable {
         else { try? draft.setComposition(engine.compositionString, forceRevision: true); edited() }
     }
     func beginBackspacePress() {
+        clearSentTranslationForSpeech()
         guard backspacePress == nil, canEdit, !quickReceivePresented else { return }
         let initialState = state
         let startedWithComposition = hasComposition
@@ -1433,6 +1508,7 @@ enum KeyboardReturnAction: Equatable {
     func backspace(expectedHostPoint: KeyboardInsertionPoint? = nil) {
         retainedInlineTranslation = nil
         inlineSendNotice = nil
+        clearSentTranslationForSpeech()
         guard canEdit else { return }
         semanticEmojiOffer = nil
         if state == .hostEditing {
@@ -1518,6 +1594,7 @@ enum KeyboardReturnAction: Equatable {
 
     func moveCursor(_ offset: Int) {
         inlineSendNotice = nil
+        clearSentTranslationForSpeech()
         guard state == .hostEditing, canEdit else { return }
         guard hostComposition.isEmpty else { notice = "请先选词或删除未确认拼音，再移动光标。"; return }
         guard let p = proxy() else { notice = "输入框暂不可用。"; return }
@@ -1551,6 +1628,7 @@ enum KeyboardReturnAction: Equatable {
     /// The labeled Return key is the only path that may offer a host action.
     /// UIKit gives the host a newline; it has no dedicated send/submit API.
     func pressReturn(_ expected: KeyboardReturnAction) {
+        clearSentTranslationForSpeech()
         guard canEdit else { return }
         inlineSendNotice = nil
         refreshHostControls()
@@ -1584,6 +1662,7 @@ enum KeyboardReturnAction: Equatable {
     }
 
     func newline() {
+        clearSentTranslationForSpeech()
         guard canEdit else { return }
         if hasComposition {
             do {
@@ -1632,6 +1711,7 @@ enum KeyboardReturnAction: Equatable {
     }
 
     func toggleEnglish() {
+        clearSentTranslationForSpeech()
         guard canEdit else { return }
         semanticEmojiOffer = nil
         let beforeDraft = draft, beforeHost = hostComposition, beforeEnglish = english
@@ -1657,6 +1737,7 @@ enum KeyboardReturnAction: Equatable {
         }
     }
     func showLayout(_ next: String) {
+        clearSentTranslationForSpeech()
         guard canEdit else { return }
         if next != layout { englishShift.breakTapSequence() }
         layout = next
@@ -1763,6 +1844,7 @@ enum KeyboardReturnAction: Equatable {
     }
     func beginAIComposition() {
         guard !recentMode, !inlineWorking else { return }
+        clearSentTranslationForSpeech()
         semanticEmojiOffer = nil
         syncQuickReceiveScope(nil)
         do {
@@ -1785,6 +1867,7 @@ enum KeyboardReturnAction: Equatable {
     func enterHostEditing(temporarily: Bool = false) {
         guard !recentMode else { return }
         if temporarily, !canEdit { return }
+        clearSentTranslationForSpeech()
         semanticEmojiOffer = nil
         do {
             guard !draft.hasUnverifiedInsertion, !draftConflict else { return }
@@ -1993,6 +2076,7 @@ enum KeyboardReturnAction: Equatable {
     func prepareForHostDisappearance() {
         pinyinReadbackToken = nil
         semanticEmojiOffer = nil
+        speech.stopSpeaking()
         cancelBackspacePress()
         try? clearHostMark()
     }
@@ -2352,6 +2436,9 @@ enum KeyboardReturnAction: Equatable {
                 retainedInlineTranslation = nil
             }
         }
+        if let sent = lastSentTranslation, (try? currentPoint()) != sent.point {
+            clearSentTranslationForSpeech()
+        }
         // A delayed echo of our failed/restored write must not hide the only
         // Copy/retry action. Actual edits invalidate the receipt above first.
         if retainedInlineTranslation == nil { inlineSendNotice = nil }
@@ -2393,6 +2480,7 @@ enum KeyboardReturnAction: Equatable {
         discardUnboundComposition()
         syncQuickReceiveScope(nil)
         clearInlineSession()
+        speech.stopSpeaking()
         invalidateHostUndo()
         let owner = lifecycle.recentTicket?.id ?? recentCacheID
         let ownsPayload = lifecycle.recentTicket?.documentID == lifecycle.activeDocumentID
@@ -2423,6 +2511,7 @@ enum KeyboardReturnAction: Equatable {
         semanticEmojiOffer = nil
         syncQuickReceiveScope(nil)
         clearInlineSession()
+        speech.stopSpeaking()
         invalidateHostUndo()
         languagePicker = false; otherLanguages = false
         if recentMode, let documentID = currentDocumentID,
@@ -2458,6 +2547,7 @@ enum KeyboardReturnAction: Equatable {
     }
     func leaveRecentReplies() {
         guard recentMode else { return }
+        speech.stopSpeakingIfMatching { $0.isReceive }
         clearRecentCache(owner: lifecycle.recentTicket?.id ?? recentCacheID)
         recent.resetForSessionChange(); recent.deactivate(); recentCacheID = nil
         lifecycle.select(mode: lifecycle.preferredInput.workspace,
@@ -2488,6 +2578,9 @@ enum KeyboardReturnAction: Equatable {
         // same verified cursor, document and selection are still observable.
         if case .host(let offeredPoint)? = semanticEmojiOffer?.scope, offeredPoint != snapshot {
             semanticEmojiOffer = nil
+        }
+        if let sent = lastSentTranslation, snapshot != sent.point {
+            clearSentTranslationForSpeech()
         }
         let id = snapshot?.snapshot.documentID
         if id != lifecycle.activeDocumentID {
@@ -2533,6 +2626,7 @@ enum KeyboardReturnAction: Equatable {
 
     func deleteHostCharacter() {
         retainedInlineTranslation = nil
+        clearSentTranslationForSpeech()
         guard canEdit, let p = proxy(), !point(for: p).snapshot.hasSelection else { return }
         invalidateHostUndo()
         inlineAnchor = nil; verifiedHostField = nil
@@ -2543,6 +2637,7 @@ enum KeyboardReturnAction: Equatable {
     }
 
     func undoHostInsertion() {
+        clearSentTranslationForSpeech()
         guard canEdit, let receipt = undoReceipt, let p = proxy() else { return }
         invalidateHostUndo()
         inlineAnchor = nil; verifiedHostField = nil
@@ -2561,6 +2656,7 @@ enum KeyboardReturnAction: Equatable {
     func translate() {
         inlineVisibleOffer = nil
         inlineSendNotice = nil
+        clearSentTranslationForSpeech()
         semanticEmojiOffer = nil
         let clickedAt = DispatchTime.now()
         if quickReceivePresented { closeQuickReceive() }
@@ -2790,7 +2886,9 @@ enum KeyboardReturnAction: Equatable {
                     return nil
                 }
                 let text = self.retainedInlineTranslation?.insertionText ?? result.text
-                return self.applyInlineReplacement(target, translation: text, changeCount: changeCount)
+                return self.applyInlineReplacement(target, translation: text,
+                                                   languageCode: request.settings.target.code,
+                                                   changeCount: changeCount)
             }, finish: { [weak self] outcome in
                 guard let self, self.run == id else { return }
                 self.run = nil; self.inlineAnchor = nil; self.inlineWorking = false
@@ -2857,7 +2955,9 @@ enum KeyboardReturnAction: Equatable {
                 return true
             }
             inlineAnchor = target; inlineWorking = true
-            _ = applyInlineReplacement(target, translation: retained.insertionText, changeCount: hostChangeCount)
+            _ = applyInlineReplacement(target, translation: retained.insertionText,
+                                       languageCode: retained.request.settings.target.code,
+                                       changeCount: hostChangeCount)
             inlineAnchor = nil; inlineWorking = false
             return true
         } catch let error as HostReplacementError {
@@ -2895,7 +2995,8 @@ enum KeyboardReturnAction: Equatable {
         inlineSendNotice = nil
     }
 
-    private func applyInlineReplacement(_ target: HostTranslationRange, translation: String, changeCount: UInt64) -> Bool {
+    private func applyInlineReplacement(_ target: HostTranslationRange, translation: String,
+                                        languageCode: String?, changeCount: UInt64) -> Bool {
         retainedInlineTranslation?.trace.markCloud(.replacementStarted)
         retainedInlineTranslation?.attempts += 1
         guard let proxy = proxy(), target.point.snapshot.documentID == UIKitHostDocument.identifier(of: proxy) else {
@@ -2924,8 +3025,9 @@ enum KeyboardReturnAction: Equatable {
             outcome = write.outcome
         } else { outcome = target.replace(with: translation, using: document) }
         applying = false
+        let postReplacementPoint = document.point
         if outcome == .replaced {
-            verifiedHostField = target.verifiedFieldAfterReplacing(with: translation, at: document.point)
+            verifiedHostField = target.verifiedFieldAfterReplacing(with: translation, at: postReplacementPoint)
         }
         let retained = retainedInlineTranslation
         refreshHostControls()
@@ -2939,6 +3041,7 @@ enum KeyboardReturnAction: Equatable {
             recordInlineOutcome(nil, status: .succeeded)
             retainedInlineTranslation = nil
             clearSendNotice()
+            recordSentTranslationForSpeech(translation, languageCode: languageCode, at: postReplacementPoint)
             #if AICT_INLINE_HOST_FIXTURE
             if usesInlineHostFixture { InlineHostFixture.record("replacement_verified", source: target.source) }
             #endif
@@ -2967,6 +3070,7 @@ enum KeyboardReturnAction: Equatable {
     private func clearInlineSession() {
         inlineVisibleOffer = nil
         retainedInlineTranslation = nil
+        clearSentTranslationForSpeech()
         verifiedHostField = nil
         inlineSendNotice = nil
         if inlineWorking { stopWork() }

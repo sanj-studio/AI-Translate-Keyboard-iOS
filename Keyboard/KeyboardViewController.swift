@@ -125,6 +125,7 @@ import SwiftUI
         _ = applyLifecycleTransition { $0.viewDidAppear() }
     }
     override func viewWillDisappear(_ animated: Bool) {
+        standalone?.stopSpeaking()
         // Invalidate proxy availability before cancellation/persistence and before
         // UIKit removes the extension's window; queued keys cannot edit a host.
         _ = applyLifecycleTransition { $0.viewWillDisappear() }

@@ -60,14 +60,21 @@ struct StandaloneKeyboardPanel: View {
         model.languagePicker || hasRecovery || model.state == .translationPreview ||
         model.quickReceivePresented
     }
+    private var sentTranslationRibbonOffer: StandaloneKeyboardCoordinator.SpokenSendTranslation? {
+        guard isHost, !candidatesExpanded, !hostToolsOpen, !emojiPanelOpen,
+              !model.hostNeedsRebind, model.compositionText.isEmpty,
+              model.inlineSendNotice == nil, model.longSpellingNotice == nil,
+              let sent = model.lastSentTranslation, !sent.words.isEmpty else { return nil }
+        return sent
+    }
     private var candidateDisclosure: KeyboardCandidateDisclosure {
         .init(isExpanded: candidatesExpanded,
-              hasCandidates: emailRibbonOffer == nil &&
+              hasCandidates: sentTranslationRibbonOffer == nil && emailRibbonOffer == nil &&
                 presentationGeneration == model.candidateGeneration && !presentedCandidates.isEmpty)
     }
     private var emailRibbonOffer: KeyboardEmailDomains.Offer? {
         guard !candidatesExpanded, !hostToolsOpen, model.semanticEmojiOffer == nil,
-              model.inlineSendNotice == nil else { return nil }
+              model.inlineSendNotice == nil, sentTranslationRibbonOffer == nil else { return nil }
         return model.emailDomainOffer
     }
     private var hasOverlay: Bool { model.sendCandidates.choosing || model.recentMode || hasBlockingOverlay || candidateDisclosure.isExpanded || emojiPanelOpen || hostToolsOpen }
@@ -175,7 +182,10 @@ struct StandaloneKeyboardPanel: View {
         .onChange(of: model.lifecycle.mode) { _, _ in
             candidatesExpanded = false; emojiPanelOpen = false; hostToolsOpen = false
         }
-        .onDisappear { candidatesExpanded = false; emojiPanelOpen = false; hostToolsOpen = false }
+        .onDisappear {
+            candidatesExpanded = false; emojiPanelOpen = false; hostToolsOpen = false
+            model.stopSpeaking()
+        }
         .task(id: model.recentMode) {
             guard model.recentMode else { return }
             while !Task.isCancelled {
@@ -314,6 +324,7 @@ struct StandaloneKeyboardPanel: View {
 
             Button {
                 candidatesExpanded = false; emojiPanelOpen = false; hostToolsOpen = false
+                model.clearSentTranslationForSpeech()
                 model.languagePicker.toggle()
             } label: {
                 Text("\(shortLanguageName(model.sourceLanguage)) → \(shortLanguageName(model.settings.target))")
@@ -330,6 +341,7 @@ struct StandaloneKeyboardPanel: View {
     private func emojiButton(height: CGFloat) -> some View {
         Button {
             candidatesExpanded = false; hostToolsOpen = false
+            model.clearSentTranslationForSpeech()
             if !emojiPanelOpen { emojiCategory = model.recentEmoji.isEmpty ? "faces" : "recent" }
             emojiPanelOpen.toggle()
         } label: {
@@ -470,8 +482,24 @@ struct StandaloneKeyboardPanel: View {
         .accessibilityIdentifier("recent.panel")
     }
 
+    private var activeReceiveSourceWordID: Int? {
+        if case .receiveSourceWord(let id) = model.speech.activeHighlight { return id }
+        return nil
+    }
+
+    private var activeReceiveTranslationWordID: Int? {
+        if case .receiveTranslationWord(let id) = model.speech.activeHighlight { return id }
+        return nil
+    }
+
     private func recentReplyContent(_ receive: RecentReplyCoordinator, automaticAfterPaste: Bool = false) -> some View {
-        VStack(spacing: 5) {
+        let sourceLanguage = receive.sourceText.isEmpty ? nil :
+            KeyboardSpeechTokenizer.resolveSpeechLanguageCode(languageCode: nil, text: receive.sourceText)
+        let targetLanguage = receive.translatedText.isEmpty ? nil :
+            KeyboardSpeechTokenizer.resolveSpeechLanguageCode(languageCode: receive.direction.target.code,
+                                                              text: receive.translatedText)
+        let canSpeakTranslation = !receive.translatedText.isEmpty && !receive.working && !receive.candidates.choosing
+        return VStack(spacing: 5) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     if receive.sourceText.isEmpty {
@@ -486,15 +514,45 @@ struct StandaloneKeyboardPanel: View {
                                     in: RoundedRectangle(cornerRadius: 12))
                         .accessibilityIdentifier("recent.empty")
                     } else {
-                        recentReplyCard(title: "原文 · \(receive.sourceLanguageName)", translated: false) {
-                            Text(receive.sourceText).font(.system(size: 16))
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .accessibilityIdentifier("recent.original")
+                        recentReplyCard(
+                            title: "原文 · \(receive.sourceLanguageName)",
+                            translated: false,
+                            speakAction: {
+                                model.speakReceiveSentence(receive.sourceText,
+                                                           languageCode: sourceLanguage,
+                                                           isTranslation: false)
+                            },
+                            isSpeaking: model.speech.activeHighlight == .receiveSourceSentence,
+                            speakButtonID: "recent.originalSpeak",
+                            speakButtonLabel: "朗读原文整句"
+                        ) {
+                            TappableWordFlowText(
+                                text: receive.sourceText,
+                                languageCode: sourceLanguage,
+                                fontSize: 16,
+                                activeWordID: activeReceiveSourceWordID,
+                                accessibilityIdentifier: "recent.original",
+                                wordIdentifierPrefix: "recent.originalWord"
+                            ) { word, segmentID in
+                                model.speakReceiveWord(word, segmentID: segmentID,
+                                                       contextLanguageCode: sourceLanguage,
+                                                       isTranslation: false)
+                            }
                         }
                         .accessibilityIdentifier("recent.originalCard")
 
-                        recentReplyCard(title: "译文 · \(receive.targetLanguageName)", translated: true) {
+                        recentReplyCard(
+                            title: "译文 · \(receive.targetLanguageName)",
+                            translated: true,
+                            speakAction: canSpeakTranslation ? {
+                                model.speakReceiveSentence(receive.translatedText,
+                                                           languageCode: targetLanguage,
+                                                           isTranslation: true)
+                            } : nil,
+                            isSpeaking: model.speech.activeHighlight == .receiveTranslationSentence,
+                            speakButtonID: "recent.translationSpeak",
+                            speakButtonLabel: "朗读译文整句"
+                        ) {
                             if receive.candidates.choosing {
                                 TranslationCandidateChoices(session: receive.candidates)
                                 Button("取消翻译", role: .cancel) { receive.cancelForUser() }
@@ -508,11 +566,19 @@ struct StandaloneKeyboardPanel: View {
                                     Button("取消翻译", role: .cancel) { receive.cancelForUser() }
                                 }
                             } else if !receive.translatedText.isEmpty {
-                                Text(receive.translatedText).font(.system(size: 17))
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .accessibilityIdentifier("recent.translation")
-                                    .onAppear { recordPreviewPresentation(receive.requestID) }
+                                TappableWordFlowText(
+                                    text: receive.translatedText,
+                                    languageCode: targetLanguage,
+                                    fontSize: 17,
+                                    activeWordID: activeReceiveTranslationWordID,
+                                    accessibilityIdentifier: "recent.translation",
+                                    wordIdentifierPrefix: "recent.translationWord"
+                                ) { word, segmentID in
+                                    model.speakReceiveWord(word, segmentID: segmentID,
+                                                           contextLanguageCode: targetLanguage,
+                                                           isTranslation: true)
+                                }
+                                .onAppear { recordPreviewPresentation(receive.requestID) }
                             } else {
                                 Text(automaticAfterPaste ? "暂无译文" : "点击翻译查看译文")
                                     .font(.system(size: 14)).foregroundStyle(.secondary)
@@ -542,10 +608,32 @@ struct StandaloneKeyboardPanel: View {
     }
 
     private func recentReplyCard<Content: View>(title: String, translated: Bool,
-                                               @ViewBuilder content: () -> Content) -> some View {
+                                                speakAction: (() -> Void)? = nil,
+                                                isSpeaking: Bool = false,
+                                                speakButtonID: String? = nil,
+                                                speakButtonLabel: String? = nil,
+                                                @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text(title).font(.system(size: 11, weight: .medium))
-                .foregroundStyle(translated ? Color.accentColor : Color.secondary)
+            HStack(spacing: 6) {
+                Text(title).font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(translated ? Color.accentColor : Color.secondary)
+                Spacer(minLength: 4)
+                if let speakAction {
+                    Button(action: speakAction) {
+                        Image(systemName: isSpeaking ? "speaker.wave.2.fill" : "speaker.wave.2")
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(isSpeaking ? Color.accentColor : (translated ? Color.accentColor.opacity(0.85) : Color.secondary))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(isSpeaking ? Color.accentColor.opacity(0.14) : Color.clear,
+                                        in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier(speakButtonID ?? "recent.speak")
+                    .accessibilityLabel(speakButtonLabel ?? "朗读整句")
+                }
+            }
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(12)
@@ -592,7 +680,7 @@ struct StandaloneKeyboardPanel: View {
                     Button("确认当前光标") { model.rebindHostComposition() }
                         .accessibilityIdentifier("draft.hostRebind")
                 } else if isHost, model.inlineSendNotice == nil, model.semanticEmojiOffer == nil,
-                          presentedCandidates.isEmpty, let warning = visibleNotice {
+                          sentTranslationRibbonOffer == nil, presentedCandidates.isEmpty, let warning = visibleNotice {
                     Text(warning).font(.system(size: 11)).lineLimit(1)
                         .accessibilityIdentifier("draft.notice")
                 }
@@ -609,6 +697,8 @@ struct StandaloneKeyboardPanel: View {
                             .font(.system(size: 11)).frame(minHeight: 44)
                             .accessibilityIdentifier("draft.translateVisibleHostText")
                     }
+                } else if let sent = sentTranslationRibbonOffer {
+                    sentTranslationRibbon(sent, height: height)
                 } else if let offer = emailRibbonOffer {
                     emailDomainRibbon(offer, height: height)
                 } else {
@@ -687,6 +777,66 @@ struct StandaloneKeyboardPanel: View {
         .frame(height: height)
     }
 
+    private func sentTranslationRibbon(_ sent: StandaloneKeyboardCoordinator.SpokenSendTranslation,
+                                       height: CGFloat) -> some View {
+        let chipHeight = max(22, height - 6)
+        let sentenceActive = model.speech.activeHighlight == .sendSentence
+        return HStack(spacing: 4) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 6) {
+                    ForEach(sent.words) { word in
+                        let active = model.speech.activeHighlight == .sendWord(word.id)
+                        Button {
+                            model.speakSentWord(word)
+                        } label: {
+                            Text(word.text)
+                                .font(.system(size: 14, weight: .medium))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                                .foregroundStyle(active ? Color.white : KeyboardKeyPalette.foreground)
+                                .padding(.horizontal, 9)
+                                .frame(height: chipHeight)
+                                .background(active ? Color.accentColor : KeyboardKeyPalette.letter,
+                                            in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .strokeBorder(active ? Color.clear : KeyboardKeyPalette.edge, lineWidth: 0.5)
+                                }
+                                .frame(minWidth: 28, minHeight: height)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityIdentifier("draft.sentSpeech.word.\(word.id)")
+                        .accessibilityLabel("朗读 \(word.text)")
+                    }
+                }
+                .padding(.leading, 2)
+                .frame(height: height, alignment: .leading)
+            }
+            .id(sent.id)
+            .frame(maxWidth: .infinity)
+            .frame(height: height)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("发送译文词条")
+            .accessibilityIdentifier("draft.sentSpeech.words")
+
+            Button {
+                model.speakSentSentence()
+            } label: {
+                Image(systemName: sentenceActive ? "speaker.wave.2.fill" : "speaker.wave.2")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(sentenceActive ? Color.accentColor : Color.secondary)
+                    .frame(width: 30, height: chipHeight)
+                    .background(sentenceActive ? Color.accentColor.opacity(0.16) : Color.clear,
+                                in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .frame(width: 36, height: height)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("draft.sentSpeech.sentence")
+            .accessibilityLabel("朗读整句译文")
+        }
+        .frame(height: height)
+    }
+
     private func emailDomainRibbon(_ offer: KeyboardEmailDomains.Offer, height: CGFloat) -> some View {
         HStack(spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
@@ -717,7 +867,7 @@ struct StandaloneKeyboardPanel: View {
     }
 
     private func hostDeleteKey(height: CGFloat) -> some View {
-        let openOptions = { candidatesExpanded = false; hostToolsOpen.toggle() }
+        let openOptions = { candidatesExpanded = false; model.clearSentTranslationForSpeech(); hostToolsOpen.toggle() }
         return Image(systemName: "delete.left")
             .font(.system(size: 15, weight: .medium))
             .frame(width: 44, height: height)
@@ -1603,6 +1753,205 @@ private struct KeyboardKeyFace: ViewModifier {
                 }
             }
             .contentShape(Rectangle())
+    }
+}
+
+private struct WordFlowAttachKey: LayoutValueKey {
+    static let defaultValue = false
+}
+
+private struct WordFlowWhitespaceKey: LayoutValueKey {
+    static let defaultValue = false
+}
+
+private struct WordFlowLayout: Layout {
+    var lineSpacing: CGFloat = 2
+
+    private struct Placement {
+        let index: Int
+        let origin: CGPoint
+        let size: CGSize
+        let proposal: ProposedViewSize
+        let hidden: Bool
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        compute(proposal: proposal, subviews: subviews).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let layout = compute(proposal: ProposedViewSize(width: bounds.width, height: proposal.height),
+                             subviews: subviews)
+        for placement in layout.placements {
+            let point = placement.hidden
+                ? CGPoint(x: bounds.minX, y: bounds.minY)
+                : CGPoint(x: bounds.minX + placement.origin.x, y: bounds.minY + placement.origin.y)
+            let proposed = placement.hidden
+                ? ProposedViewSize(width: 0, height: 0)
+                : placement.proposal
+            subviews[placement.index].place(at: point, anchor: .topLeading, proposal: proposed)
+        }
+    }
+
+    private func compute(proposal: ProposedViewSize, subviews: Subviews) -> (size: CGSize, placements: [Placement]) {
+        guard !subviews.isEmpty else {
+            return (CGSize(width: proposal.width ?? 0, height: 0), [])
+        }
+        let maxWidth: CGFloat
+        if let width = proposal.width, width > 0 {
+            maxWidth = width
+        } else {
+            maxWidth = .infinity
+        }
+
+        // Group attachable punctuation with the preceding token so punctuation
+        // never orphans onto the start of a wrapped line.
+        var clusters: [[Int]] = []
+        for index in subviews.indices {
+            if subviews[index][WordFlowAttachKey.self],
+               let lastCluster = clusters.last,
+               let previousIndex = lastCluster.last,
+               !subviews[previousIndex][WordFlowWhitespaceKey.self] {
+                clusters[clusters.count - 1].append(index)
+            } else {
+                clusters.append([index])
+            }
+        }
+
+        var placements: [Placement] = []
+        placements.reserveCapacity(subviews.count)
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var rowIndex = 0
+        var maxUsedWidth: CGFloat = 0
+
+        for cluster in clusters {
+            let isWhitespaceCluster = cluster.count == 1 && subviews[cluster[0]][WordFlowWhitespaceKey.self]
+            var measured: [(index: Int, size: CGSize, proposal: ProposedViewSize)] = []
+            measured.reserveCapacity(cluster.count)
+            var clusterWidth: CGFloat = 0
+            for index in cluster {
+                let natural = subviews[index].sizeThatFits(.unspecified)
+                if maxWidth.isFinite && natural.width > maxWidth {
+                    let constrained = ProposedViewSize(width: maxWidth, height: nil)
+                    let fitted = subviews[index].sizeThatFits(constrained)
+                    measured.append((index, fitted, constrained))
+                    clusterWidth += fitted.width
+                } else {
+                    measured.append((index, natural, .unspecified))
+                    clusterWidth += natural.width
+                }
+            }
+
+            if isWhitespaceCluster {
+                if rowIndex > 0 && x == 0 {
+                    placements.append(Placement(index: cluster[0], origin: .zero, size: .zero,
+                                                proposal: ProposedViewSize(width: 0, height: 0), hidden: true))
+                    continue
+                }
+                if x > 0 && x + clusterWidth > maxWidth {
+                    y += rowHeight + lineSpacing
+                    rowIndex += 1
+                    x = 0
+                    rowHeight = 0
+                    placements.append(Placement(index: cluster[0], origin: .zero, size: .zero,
+                                                proposal: ProposedViewSize(width: 0, height: 0), hidden: true))
+                    continue
+                }
+            } else if x > 0 && x + clusterWidth > maxWidth {
+                y += rowHeight + lineSpacing
+                rowIndex += 1
+                x = 0
+                rowHeight = 0
+            }
+
+            for item in measured {
+                placements.append(Placement(index: item.index, origin: CGPoint(x: x, y: y),
+                                            size: item.size, proposal: item.proposal, hidden: false))
+                x += item.size.width
+                rowHeight = max(rowHeight, item.size.height)
+                maxUsedWidth = max(maxUsedWidth, x)
+            }
+        }
+
+        let totalHeight = y + rowHeight
+        let finalWidth = maxWidth.isFinite ? maxWidth : maxUsedWidth
+        return (CGSize(width: finalWidth, height: totalHeight), placements)
+    }
+}
+
+private struct TappableWordFlowText: View {
+    private static let maxInteractiveCharacters = 2_000
+
+    let text: String
+    let languageCode: String?
+    let fontSize: CGFloat
+    let activeWordID: Int?
+    let accessibilityIdentifier: String
+    let wordIdentifierPrefix: String
+    let onTapWord: (String, Int) -> Void
+
+    var body: some View {
+        Group {
+            if text.count > Self.maxInteractiveCharacters {
+                Text(text)
+                    .font(.system(size: fontSize))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                let lines = KeyboardSpeechTokenizer.tokenizeLines(text, languageCode: languageCode)
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { _, segments in
+                        if segments.isEmpty {
+                            Text(" ")
+                                .font(.system(size: fontSize))
+                                .accessibilityHidden(true)
+                        } else {
+                            WordFlowLayout(lineSpacing: 2) {
+                                ForEach(segments) { segment in
+                                    if segment.isWord {
+                                        let highlighted = activeWordID == segment.id
+                                        Button {
+                                            onTapWord(segment.text, segment.id)
+                                        } label: {
+                                            Text(segment.text)
+                                                .font(.system(size: fontSize))
+                                                .foregroundStyle(highlighted ? Color.accentColor : Color.primary)
+                                                .padding(.vertical, 1)
+                                                .background {
+                                                    if highlighted {
+                                                        RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                                            .fill(Color.accentColor.opacity(0.20))
+                                                            .padding(.horizontal, -2)
+                                                    }
+                                                }
+                                                .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .layoutValue(key: WordFlowAttachKey.self, value: false)
+                                        .layoutValue(key: WordFlowWhitespaceKey.self, value: false)
+                                        .accessibilityIdentifier("\(wordIdentifierPrefix).\(segment.id)")
+                                        .accessibilityLabel("朗读 \(segment.text)")
+                                    } else {
+                                        Text(segment.text)
+                                            .font(.system(size: fontSize))
+                                            .foregroundStyle(Color.primary)
+                                            .padding(.vertical, 1)
+                                            .layoutValue(key: WordFlowAttachKey.self, value: segment.attachesToPrevious)
+                                            .layoutValue(key: WordFlowWhitespaceKey.self, value: segment.isWhitespaceOnly)
+                                    }
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(accessibilityIdentifier)
     }
 }
 
