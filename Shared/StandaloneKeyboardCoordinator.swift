@@ -42,10 +42,10 @@ enum KeyboardReturnAction: Equatable {
     var layout = "letters"
     var languagePicker = false {
         didSet {
+            clearTransientNotice()
             if languagePicker { clearSentTranslationForSpeech() }
         }
     }
-    var languageSelection: KeyboardLanguageField = .target
     var otherLanguages = false
     var interaction = KeyboardInteraction()
     // Separate read-only presentation mode: the existing sending/host state and
@@ -188,6 +188,7 @@ enum KeyboardReturnAction: Equatable {
     func dismissEmailDomains(offerID: UUID) { emailDomains.dismiss(id: offerID) }
 
     func chooseEmailDomain(_ domain: String, offerID: UUID) {
+        clearTransientNotice()
         guard canOfferEmailDomains, let point = try? currentPoint(),
               point.snapshot.documentID == lifecycle.activeDocumentID,
               emailDomains.claim(domain, id: offerID, at: point) else {
@@ -269,6 +270,9 @@ enum KeyboardReturnAction: Equatable {
     @ObservationIgnored private var toolbarPasteActive = false
     @ObservationIgnored private var pendingToolbarPaste: ToolbarPaste?
     @ObservationIgnored private var toolbarPasteTask: Task<Void, Never>?
+    @ObservationIgnored private var transientNoticeTask: Task<Void, Never>?
+    @ObservationIgnored private var transientNoticeText: String?
+    @ObservationIgnored private let transientNoticeDuration: Duration
     @ObservationIgnored private let recordToolbarPaste: (KeyboardToolbarPasteTrace) -> Void
     @ObservationIgnored private let recordLifecycleEvent: (KeyboardLifecycleEvent) -> Void
     @ObservationIgnored private var transient: KeyboardTransientStore?
@@ -295,11 +299,13 @@ enum KeyboardReturnAction: Equatable {
          readSendSettings: @escaping () throws -> TranslationSettings = { try SharedStore.live().settings() },
          hasKeyboardCredential: ((AIProviderID) -> Bool)? = nil,
          inlineTranslator: (@MainActor (TranslationRequest) async throws -> TranslationResult)? = nil,
-         speech: KeyboardSpeechSynthesizer? = nil) {
+         speech: KeyboardSpeechSynthesizer? = nil,
+         transientNoticeDuration: Duration = .seconds(2)) {
         self.proxy = proxy; self.fullAccessProvider = fullAccess
         self.nativeHostComposition = nativeHostComposition
         self.readClipboardForExplicitEntry = readClipboardForExplicitEntry
         self.pasteboardChangeCount = pasteboardChangeCount
+        self.transientNoticeDuration = transientNoticeDuration
         self.recordToolbarPaste = recordToolbarPaste
         self.recordLifecycleEvent = recordLifecycleEvent
         self.now = now
@@ -390,6 +396,7 @@ enum KeyboardReturnAction: Equatable {
     }
 
     func receiveFromToolbar(_ strings: [String], epoch: UUID) {
+        clearTransientNotice()
         let startedAt = DispatchTime.now()
         // Recheck UIKit immediately before the native callback can start a request.
         syncQuickReceiveScope(try? currentPoint())
@@ -401,6 +408,7 @@ enum KeyboardReturnAction: Equatable {
     }
 
     func openQuickReceive() {
+        clearTransientNotice()
         let startedAt = DispatchTime.now()
         guard canShowQuickReceive, !quickReceivePresented else { return }
         clearSentTranslationForSpeech()
@@ -417,6 +425,7 @@ enum KeyboardReturnAction: Equatable {
     /// Explicit top-toolbar selection only. Lifecycle/scope cleanup uses
     /// closeQuickReceive() directly so app switches cannot erase this choice.
     func selectSendToolbar() {
+        clearTransientNotice()
         try? rememberSendToolbarSelection()
         refreshHostControls()
         closeQuickReceive()
@@ -427,6 +436,7 @@ enum KeyboardReturnAction: Equatable {
     }
 
     func closeQuickReceive() {
+        clearTransientNotice()
         quickReceivePresented = false
         speech.stopSpeakingIfMatching { $0.isReceive }
         quickReceive.resetForSessionChange()
@@ -477,9 +487,9 @@ enum KeyboardReturnAction: Equatable {
         speech.stopSpeaking()
     }
 
-    var sourceLanguage: TranslationLanguage { settings.source }
+    var sourceLanguage: TranslationLanguage { .chinese }
     var requestSettings: TranslationSettings {
-        var value = settings; value.source = sourceLanguage; return value
+        var value = settings; value.source = .chinese; return value
     }
     var canTranslate: Bool {
         if recentMode { return recent.canTranslate }
@@ -553,6 +563,7 @@ enum KeyboardReturnAction: Equatable {
         let currentToolbarPasteboardCount = pendingToolbarPaste == nil && activation != .sameSession && toolbar?.receiveSelected == true
             ? pasteboardChangeCount() : nil
         if activation != .sameSession {
+            clearTransientNotice()
             nativeHostMark = nil
             // viewWillAppear may run before UIKit has attached the proxy to a
             // document. That is not evidence of a different host, so keep an
@@ -724,7 +735,8 @@ enum KeyboardReturnAction: Equatable {
         if quickReceivePresented { quickReceive.reload() }
         do {
             if fullAccess {
-                let fresh = try readSendSettings()
+                var fresh = try readSendSettings()
+                fresh.source = .chinese
                 if fresh.target != settings.target || fresh.tone != settings.tone || fresh.source != settings.source ||
                     fresh.selectedProvider != settings.selectedProvider || fresh.providerConfiguration != settings.providerConfiguration ||
                     fresh.fastMode != settings.fastMode { invalidateConfiguration() }
@@ -768,7 +780,10 @@ enum KeyboardReturnAction: Equatable {
             }
         }
         diskSnapshot = saved
-        if let cached = try local.loadSettings() { settings = cached }
+        if var cached = try local.loadSettings() {
+            cached.source = .chinese
+            settings = cached
+        }
         updateCandidates()
     }
     private var savedValue: SavedKeyboardDraft {
@@ -866,6 +881,7 @@ enum KeyboardReturnAction: Equatable {
         applyTypedInput(key)
     }
     @discardableResult private func applyTypedInput(_ key: String) -> Bool {
+        clearTransientNotice()
         retainedInlineTranslation = nil
         inlineSendNotice = nil
         clearSentTranslationForSpeech()
@@ -895,6 +911,7 @@ enum KeyboardReturnAction: Equatable {
         }
     }
     func pasteText() {
+        clearTransientNotice()
         let clickedAt = now(), started = ContinuousClock.now
         if let previous = pendingToolbarPaste { finishToolbarPaste(previous.id, .superseded) }
         retainedInlineTranslation = nil
@@ -1071,18 +1088,39 @@ enum KeyboardReturnAction: Equatable {
                                  elapsedMilliseconds: Self.pasteMilliseconds(since: paste.started), outcome: outcome))
         switch outcome {
         case .proxyUnavailable, .documentUnavailable, .caretUnavailable, .recheckExpired:
-            notice = "输入框位置无法确认，未粘贴。"
+            setTransientPasteNotice("输入框位置无法确认，未粘贴。")
         case .documentChanged, .positionChanged:
-            notice = "输入位置已改变，未粘贴。"
-        case .composing: notice = "请先确认当前拼音，再粘贴。"
-        case .fullAccessRequired: notice = "请先允许键盘完全访问，再粘贴。"
-        case .clipboardChanged: notice = "剪贴板已更新，本次未粘贴。"
-        case .clipboardVersionUnavailable, .clipboardUnavailable: notice = "没有可粘贴的文字，或未允许粘贴。"
-        case .invalidText: notice = "剪贴板文字过长或包含不支持的字符，未粘贴。"
-        case .newlineOnly: notice = "剪贴板只有换行，未粘贴。"
-        case .localWriteFailed: notice = "无法保存粘贴状态，原文保留。"
+            setTransientPasteNotice("输入位置已改变，未粘贴。")
+        case .composing: setTransientPasteNotice("请先确认当前拼音，再粘贴。")
+        case .fullAccessRequired: setTransientPasteNotice("请先允许键盘完全访问，再粘贴。")
+        case .clipboardChanged: setTransientPasteNotice("剪贴板已更新，本次未粘贴。")
+        case .clipboardVersionUnavailable, .clipboardUnavailable: setTransientPasteNotice("没有可粘贴的文字，或未允许粘贴。")
+        case .invalidText: setTransientPasteNotice("剪贴板文字过长或包含不支持的字符，未粘贴。")
+        case .newlineOnly: setTransientPasteNotice("剪贴板只有换行，未粘贴。")
+        case .localWriteFailed: setTransientPasteNotice("无法保存粘贴状态，原文保留。")
         default: break
         }
+    }
+
+    private func setTransientPasteNotice(_ message: String) {
+        transientNoticeTask?.cancel()
+        transientNoticeText = message
+        notice = message
+        let duration = transientNoticeDuration
+        transientNoticeTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: duration) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.clearTransientNotice(matching: message)
+        }
+    }
+
+    func clearTransientNotice(matching expected: String? = nil) {
+        transientNoticeTask?.cancel()
+        transientNoticeTask = nil
+        guard let active = transientNoticeText else { return }
+        guard expected == nil || expected == active else { return }
+        transientNoticeText = nil
+        if notice == active { notice = "" }
     }
 
     /// Routes a visible letter key. Chinese Shift deliberately emits literal
@@ -1092,10 +1130,12 @@ enum KeyboardReturnAction: Equatable {
         if applyTypedInput(text), english { englishShift.didEnterLetter() }
     }
     func toggleLetterShift(at time: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        clearTransientNotice()
         if english { englishShift.tap(at: time) }
         else { caps.toggle() }
     }
     func chooseSemanticEmoji(_ emoji: String, offerID: UUID) {
+        clearTransientNotice()
         clearSentTranslationForSpeech()
         guard let offer = semanticEmojiOffer, offer.id == offerID, offer.values.contains(emoji) else { return }
         semanticEmojiOffer = nil
@@ -1127,6 +1167,7 @@ enum KeyboardReturnAction: Equatable {
     }
 
     func insertEmoji(_ emoji: String, at expectedPoint: KeyboardInsertionPoint? = nil) {
+        clearTransientNotice()
         retainedInlineTranslation = nil
         clearSentTranslationForSpeech()
         guard canEdit else { return }
@@ -1195,6 +1236,7 @@ enum KeyboardReturnAction: Equatable {
         }
     }
     func choose(_ index: Int, generation: UUID? = nil, isExplicit: Bool = true) {
+        clearTransientNotice()
         inlineSendNotice = nil
         clearSentTranslationForSpeech()
         if let generation, generation != candidateGeneration { return }
@@ -1263,6 +1305,7 @@ enum KeyboardReturnAction: Equatable {
         else { try? draft.setComposition(engine.compositionString, forceRevision: true); edited() }
     }
     func beginBackspacePress() {
+        clearTransientNotice()
         clearSentTranslationForSpeech()
         guard backspacePress == nil, canEdit, !quickReceivePresented else { return }
         let initialState = state
@@ -1516,6 +1559,7 @@ enum KeyboardReturnAction: Equatable {
     }
 
     func backspace(expectedHostPoint: KeyboardInsertionPoint? = nil) {
+        clearTransientNotice()
         retainedInlineTranslation = nil
         inlineSendNotice = nil
         clearSentTranslationForSpeech()
@@ -1603,6 +1647,7 @@ enum KeyboardReturnAction: Equatable {
     }
 
     func moveCursor(_ offset: Int) {
+        clearTransientNotice()
         inlineSendNotice = nil
         clearSentTranslationForSpeech()
         guard state == .hostEditing, canEdit else { return }
@@ -1638,6 +1683,7 @@ enum KeyboardReturnAction: Equatable {
     /// The labeled Return key is the only path that may offer a host action.
     /// UIKit gives the host a newline; it has no dedicated send/submit API.
     func pressReturn(_ expected: KeyboardReturnAction) {
+        clearTransientNotice()
         clearSentTranslationForSpeech()
         guard canEdit else { return }
         inlineSendNotice = nil
@@ -1672,6 +1718,7 @@ enum KeyboardReturnAction: Equatable {
     }
 
     func newline() {
+        clearTransientNotice()
         clearSentTranslationForSpeech()
         guard canEdit else { return }
         if hasComposition {
@@ -1721,6 +1768,7 @@ enum KeyboardReturnAction: Equatable {
     }
 
     func toggleEnglish() {
+        clearTransientNotice()
         clearSentTranslationForSpeech()
         guard canEdit else { return }
         semanticEmojiOffer = nil
@@ -1747,6 +1795,7 @@ enum KeyboardReturnAction: Equatable {
         }
     }
     func showLayout(_ next: String) {
+        clearTransientNotice()
         clearSentTranslationForSpeech()
         guard canEdit else { return }
         if next != layout { englishShift.breakTapSequence() }
@@ -2084,6 +2133,7 @@ enum KeyboardReturnAction: Equatable {
     }
 
     func prepareForHostDisappearance() {
+        clearTransientNotice()
         pinyinReadbackToken = nil
         semanticEmojiOffer = nil
         speech.stopSpeaking()
@@ -2364,22 +2414,6 @@ enum KeyboardReturnAction: Equatable {
         do { try save(); updateCandidates(); notice = "仅清除保留的待写文字，宿主未修改。" }
         catch { hostPendingInput = pending; notice = error.localizedDescription }
     }
-    func selectSourceLanguage(_ language: TranslationLanguage) {
-        guard !recentMode, !working else { return }
-        let previous = settings.source
-        do {
-            let chosen = try TranslationLanguage.resolve(code: language.code, allowAutomatic: true)
-            guard [.automatic, .chinese, .english].contains(chosen) else {
-                notice = "发送原文只支持中文或英文。"; return
-            }
-            if fullAccess { settings = try SharedStore.live().updateSettings { $0.source = chosen } }
-            else { settings.source = chosen }
-            try local?.saveSettings(settings)
-            if settings.source != previous { invalidateConfiguration() }
-            languagePicker = false; otherLanguages = false
-            notice = "原文语言已保存；输入方式、目标语言和草稿保留。"
-        } catch { notice = "原文语言未能保存，请重试；草稿保留。" }
-    }
     func selectLanguage(_ language: TranslationLanguage) {
         if recentMode {
             guard !recent.working, !recent.pasting else { return }
@@ -2478,6 +2512,7 @@ enum KeyboardReturnAction: Equatable {
         updateCandidates()
     }
     func deactivate() {
+        clearTransientNotice()
         pinyinReadbackToken = nil
         toolbarPasteActive = false
         if let paste = pendingToolbarPaste { finishToolbarPaste(paste.id, .inactive) }
@@ -2516,6 +2551,7 @@ enum KeyboardReturnAction: Equatable {
         }
     }
     func enterRecentReplies() {
+        clearTransientNotice()
         guard !working, !inlineWorking, state != .translationPreview, !draftConflict,
               !draft.hasUnverifiedInsertion, hostPendingInput == nil, temporaryHostDocumentID == nil else { return }
         semanticEmojiOffer = nil
@@ -2556,6 +2592,7 @@ enum KeyboardReturnAction: Equatable {
         }
     }
     func leaveRecentReplies() {
+        clearTransientNotice()
         guard recentMode else { return }
         speech.stopSpeakingIfMatching { $0.isReceive }
         clearRecentCache(owner: lifecycle.recentTicket?.id ?? recentCacheID)
@@ -2635,6 +2672,7 @@ enum KeyboardReturnAction: Equatable {
     }
 
     func deleteHostCharacter() {
+        clearTransientNotice()
         retainedInlineTranslation = nil
         clearSentTranslationForSpeech()
         guard canEdit, let p = proxy(), !point(for: p).snapshot.hasSelection else { return }
@@ -2664,6 +2702,7 @@ enum KeyboardReturnAction: Equatable {
         return raw
     }
     func translate() {
+        clearTransientNotice()
         inlineVisibleOffer = nil
         inlineSendNotice = nil
         clearSentTranslationForSpeech()
@@ -2750,7 +2789,8 @@ enum KeyboardReturnAction: Equatable {
 
     private func validateSend(_ request: TranslationRequest, runID: UUID) throws {
         guard run == runID, fullAccessProvider() else { throw CancellationError() }
-        let fresh = try readSendSettings()
+        var fresh = try readSendSettings()
+        fresh.source = .chinese
         try SelectedProviderSafety.validate(request, current: fresh)
         guard !SelectedProviderSafety.sendConfigurationChanged(from: request.settings, to: fresh) else {
             throw CancellationError()

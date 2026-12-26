@@ -117,15 +117,15 @@ import Testing
         }
     }
 
-    @Test func explicitTranslationSourceDoesNotFollowKeyboardInputLanguage() throws {
+    @Test func sendTranslationSourceRemainsFixedChineseAcrossKeyboardInputLanguageToggles() throws {
         try withEnvironment { store, dictionary, host in
             let model = coordinator(store, dictionary, host)
             model.settings.source = .japanese
-            #expect(model.sourceLanguage == .japanese && model.requestSettings.source == .japanese)
+            #expect(model.sourceLanguage == .chinese && model.requestSettings.source == .chinese)
             model.toggleEnglish(); type("japan", on: model)
-            #expect(model.sourceLanguage == .japanese && model.requestSettings.source == .japanese)
+            #expect(model.sourceLanguage == .chinese && model.requestSettings.source == .chinese)
             model.settings.source = .automatic; model.toggleEnglish()
-            #expect(!model.english && model.sourceLanguage == .automatic)
+            #expect(!model.english && model.sourceLanguage == .chinese && model.requestSettings.source == .chinese)
             #expect(model.draft.committedText == "japan" && host.writes.isEmpty)
         }
     }

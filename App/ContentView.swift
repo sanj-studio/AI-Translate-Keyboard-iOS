@@ -273,9 +273,9 @@ struct SettingsView: View {
     @State private var openAIKey = ""
     @State private var confirmingOpenAIKeyDeletion = false
     private var languageOptions: [TranslationLanguage] {
-        var result = TranslationLanguage.available
-        for language in [model.settings.source, model.settings.target, model.settings.receiveSource, model.settings.receiveTarget] where language != .automatic && !result.contains(language) {
-            result.append(language)
+        var result = TranslationLanguage.targetLanguages + TranslationLanguage.otherLanguages
+        if model.settings.target != .automatic && !result.contains(model.settings.target) {
+            result.append(model.settings.target)
         }
         return result
     }
@@ -526,11 +526,8 @@ struct SettingsView: View {
                     }
                 }.accessibilityIdentifier("settings.translationTiming")
                 Section("发送语言与方向") {
-                    Picker("原文语言", selection: $model.settings.source) {
-                        Text("自动识别（中文 / 英文）").tag(TranslationLanguage.automatic)
-                        Text("中文").tag(TranslationLanguage.chinese)
-                        Text("英语").tag(TranslationLanguage.english)
-                    }.accessibilityIdentifier("settings.sourceLanguage")
+                    LabeledContent("原文语言", value: TranslationLanguage.chinese.name)
+                        .accessibilityIdentifier("settings.sourceLanguage")
                     Picker("译文语言", selection: Binding(get: { model.settings.target }, set: { chooseTarget($0) })) {
                         ForEach(languageOptions) { Text($0.name).tag($0) }
                     }.accessibilityIdentifier("settings.targetLanguage")

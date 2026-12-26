@@ -125,11 +125,11 @@ public struct KeyboardDraftStore: Sendable {
     public func loadSettings() throws -> TranslationSettings? {
         let file = directory.appendingPathComponent("languages.json")
         guard FileManager.default.fileExists(atPath: file.path) else { return nil }
-        return try JSONDecoder().decode(TranslationSettings.self, from: Data(contentsOf: file)).validated()
+        return try JSONDecoder().decode(TranslationSettings.self, from: Data(contentsOf: file)).normalizedForSending()
     }
     public func saveSettings(_ value: TranslationSettings) throws {
         let file = directory.appendingPathComponent("languages.json")
-        try JSONEncoder().encode(value.validated()).write(to: file, options: .atomic)
+        try JSONEncoder().encode(value.normalizedForSending()).write(to: file, options: .atomic)
         #if os(iOS)
         try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: file.path)
         #endif

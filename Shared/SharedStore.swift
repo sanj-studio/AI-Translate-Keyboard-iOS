@@ -115,14 +115,14 @@ public struct SharedStore: Sendable {
     public func settings() throws -> TranslationSettings {
         try locked { try currentSettings() }
     }
-    public func saveSettings(_ settings: TranslationSettings) throws { try locked { try write(settings.validated(), "settings.json") } }
+    public func saveSettings(_ settings: TranslationSettings) throws { try locked { try write(settings.normalizedForSending(), "settings.json") } }
     /// Merge small UI changes while holding the same cross-process mailbox lock.
     /// A keyboard language change must not overwrite the main App's credential opt-in.
     @discardableResult public func updateSettings(_ change: (inout TranslationSettings) throws -> Void) throws -> TranslationSettings {
         try locked {
             var current = try currentSettings()
             try change(&current)
-            current = try current.validated()
+            current = try current.normalizedForSending()
             try write(current, "settings.json")
             return current
         }
@@ -131,8 +131,17 @@ public struct SharedStore: Sendable {
         guard var settings = try read(TranslationSettings.self, "settings.json") else {
             return TranslationSettings()
         }
+        var migrated = false
+        if settings.source != .chinese {
+            settings.source = .chinese
+            migrated = true
+        }
         if migratesRetiredProvider, ![.appleLocal, .gemini, .openAI].contains(settings.selectedProvider) {
             settings.selectedProvider = .appleLocal
+            migrated = true
+        }
+        settings = try settings.normalizedForSending()
+        if migrated {
             try write(settings, "settings.json")
         }
         return settings

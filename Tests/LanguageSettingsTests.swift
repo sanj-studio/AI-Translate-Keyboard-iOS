@@ -73,7 +73,7 @@ struct LanguageSettingsTests {
                 var settings = TranslationSettings(); try settings.chooseTarget(language); settings.tone = tone
                 let request = try TranslationRequest(source: draft, settings: settings)
                 #expect(request.source == draft); #expect(request.settings.target == language)
-                #expect(request.settings.tone == tone); #expect(request.settings.source == .automatic)
+                #expect(request.settings.tone == tone); #expect(request.settings.source == .chinese)
                 #expect(request.prompt.contains("Destination language code: \(language.code)"))
                 #expect(request.prompt.contains("Style: \(tone.promptStyle)"))
                 #expect(!request.prompt.contains("OCR source:"))

@@ -80,7 +80,7 @@ public enum TranslationTone: String, Codable, CaseIterable, Sendable {
 }
 
 public struct TranslationSettings: Codable, Equatable, Sendable {
-    public var source: TranslationLanguage = .automatic
+    public var source: TranslationLanguage = .chinese
     public var target: TranslationLanguage = .thai
     public var tone: TranslationTone = .natural
     /// Disabled until the user explicitly opts into access-only Keychain sharing.
@@ -117,8 +117,18 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
     }
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        source = try values.decodeIfPresent(TranslationLanguage.self, forKey: .source) ?? .automatic
+        let decodedSource = try values.decodeIfPresent(TranslationLanguage.self, forKey: .source)
         target = try values.decodeIfPresent(TranslationLanguage.self, forKey: .target) ?? .thai
+        let resolvedTarget = try TranslationLanguage.resolve(code: target.code)
+        target = resolvedTarget
+        // Sending source is fixed to Chinese; preserve automatic only for
+        // serialized receive-direction snapshots (auto -> zh-Hans).
+        if let decodedSource {
+            let resolvedSource = try TranslationLanguage.resolve(code: decodedSource.code, allowAutomatic: true)
+            source = (resolvedSource == .automatic && resolvedTarget == .chinese) ? .automatic : .chinese
+        } else {
+            source = .chinese
+        }
         tone = try values.decodeIfPresent(TranslationTone.self, forKey: .tone) ?? .natural
         keyboardDirectTranslation = try values.decodeIfPresent(Bool.self, forKey: .keyboardDirectTranslation) ?? false
         savedProvider = try values.decodeIfPresent(AIProviderID.self, forKey: .savedProvider) ?? .chatGPT
@@ -171,8 +181,8 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
         var value = self
         value.source = try TranslationLanguage.resolve(code: source.code, allowAutomatic: true)
         value.target = try TranslationLanguage.resolve(code: target.code)
-        value.receiveSource = try TranslationLanguage.resolve(code: receiveSource.code, allowAutomatic: true)
-        // Incoming translations always target Chinese; only receive tone is adjustable.
+        // Incoming translations always auto-detect source and target Chinese; only receive tone is adjustable.
+        value.receiveSource = .automatic
         value.receiveTarget = .chinese
         guard providerConfigurations.count <= AIProviderID.allCases.count else {
             throw TranslationFailure.unavailable("AI 服务配置无效；原文未修改。")
@@ -187,6 +197,13 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
         }
         value.recentTargetCodes = try Self.normalizedCodes([value.target.code] + recentTargetCodes, limit: 8)
         value.favoriteTargetCodes = try Self.normalizedCodes(favoriteTargetCodes, limit: 12)
+        return value
+    }
+    /// Validates and fixes sending source language to Chinese for persisted user settings
+    /// and outgoing translation requests, leaving receiveSettings (.automatic -> .chinese) intact.
+    public func normalizedForSending() throws -> Self {
+        var value = try validated()
+        value.source = .chinese
         return value
     }
     public mutating func chooseTarget(_ language: TranslationLanguage) throws { try chooseTarget(code: language.code) }

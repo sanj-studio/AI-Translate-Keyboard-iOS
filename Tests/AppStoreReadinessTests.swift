@@ -353,6 +353,150 @@ import UIKit
         for _ in 0..<1_000 where requestCount == 0 { await Task.yield() }
         #expect(requestCount == 1)
     }
+
+    @Test func sendSourceIsFixedToChineseWhileReceiveStaysAutomaticAndTargetChangesWork() async throws {
+        try HostProxy.installObjectiveCGetter()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("kb-fixed-zh-source-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let draftStore = try KeyboardDraftStore(directory: dir.appendingPathComponent("drafts"))
+        let sharedDir = dir.appendingPathComponent("shared")
+        try FileManager.default.createDirectory(at: sharedDir, withIntermediateDirectories: true)
+        // Seed legacy settings.json with "auto" source and Thai target
+        let legacyData = Data(#"{"source":{"code":"auto","name":"自动识别"},"target":{"code":"th","name":"泰语"},"selectedProvider":"gemini"}"#.utf8)
+        try legacyData.write(to: sharedDir.appendingPathComponent("settings.json"))
+        let sharedStore = try SharedStore(directory: sharedDir)
+        let migrated = try sharedStore.settings()
+        #expect(migrated.source == .chinese)
+        #expect(migrated.target == .thai)
+        #expect(migrated.receiveSettings.source == .automatic)
+        #expect(migrated.receiveSettings.target == .chinese)
+
+        let host = HostProxy()
+        var capturedRequest: TranslationRequest?
+        let coordinator = StandaloneKeyboardCoordinator(
+            proxy: { host },
+            fullAccess: { true },
+            localStore: draftStore,
+            readSendSettings: { try sharedStore.settings() },
+            inlineTranslator: { request in
+                capturedRequest = request
+                return try TranslationResult(requestID: request.id, text: "Hello", provider: "TEST_FIXTURE")
+            }
+        )
+        coordinator.activate()
+        #expect(coordinator.sourceLanguage == .chinese)
+        #expect(coordinator.requestSettings.source == .chinese)
+        #expect(coordinator.settings.target == .thai)
+        #expect(coordinator.quickReceive.direction.source == .automatic)
+        #expect(coordinator.quickReceive.direction.target == .chinese)
+
+        // Selecting a new target updates target while source remains Chinese
+        try sharedStore.updateSettings { try $0.chooseTarget(.japanese) }
+        coordinator.refresh()
+        #expect(coordinator.settings.target == .japanese)
+        #expect(coordinator.sourceLanguage == .chinese)
+        #expect(coordinator.requestSettings.source == .chinese)
+
+        // Direct coordinator target selection without fullAccess also preserves fixed Chinese source
+        let offlineCoordinator = StandaloneKeyboardCoordinator(
+            proxy: { host },
+            fullAccess: { false },
+            localStore: draftStore
+        )
+        offlineCoordinator.selectLanguage(.korean)
+        #expect(offlineCoordinator.settings.target == .korean)
+        #expect(offlineCoordinator.sourceLanguage == .chinese)
+        #expect(offlineCoordinator.requestSettings.source == .chinese)
+
+        host.text = ""
+        host.cursor = 0
+        coordinator.hostChanged()
+        coordinator.type("你好")
+        coordinator.translate()
+        for _ in 0..<1_000 where capturedRequest == nil { await Task.yield() }
+        let request = try #require(capturedRequest)
+        #expect(request.settings.source == .chinese)
+        #expect(request.settings.target == .japanese)
+    }
+
+    @Test func pasteErrorNoticeNeverAppearsWithoutExplicitTapAndAutoClearsOnTimeoutOrInteraction() async throws {
+        try HostProxy.installObjectiveCGetter()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("kb-transient-paste-notice-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let draftStore = try KeyboardDraftStore(directory: dir.appendingPathComponent("drafts"))
+        let host = HostProxy()
+        var clipboardReads = 0
+        let coordinator = StandaloneKeyboardCoordinator(
+            proxy: { host },
+            fullAccess: { true },
+            localStore: draftStore,
+            readClipboardForExplicitEntry: { clipboardReads += 1; return nil },
+            pasteboardChangeCount: { 1 },
+            transientNoticeDuration: .milliseconds(80)
+        )
+
+        // Activation, refresh, host changes, language panel, typing never read clipboard or show paste notice
+        coordinator.activate()
+        coordinator.refresh()
+        coordinator.hostChanged()
+        coordinator.languagePicker = true
+        coordinator.languagePicker = false
+        coordinator.type("！")
+        #expect(clipboardReads == 0)
+        #expect(!coordinator.notice.contains("没有可粘贴"))
+
+        // Explicit paste tap with empty clipboard shows notice transiently, then auto-clears after timeout
+        coordinator.pasteText()
+        #expect(clipboardReads == 1)
+        #expect(coordinator.notice == "没有可粘贴的文字，或未允许粘贴。")
+        try await Task.sleep(for: .milliseconds(160))
+        #expect(coordinator.notice.isEmpty)
+
+        // Opening language panel clears paste notice immediately
+        coordinator.pasteText()
+        #expect(coordinator.notice == "没有可粘贴的文字，或未允许粘贴。")
+        coordinator.languagePicker = true
+        #expect(coordinator.notice.isEmpty)
+        coordinator.languagePicker = false
+
+        // Opening emoji panel (via clearTransientNotice) clears paste notice immediately
+        coordinator.pasteText()
+        #expect(coordinator.notice == "没有可粘贴的文字，或未允许粘贴。")
+        coordinator.clearTransientNotice()
+        #expect(coordinator.notice.isEmpty)
+
+        // Switching to receive translation clears paste notice immediately
+        coordinator.pasteText()
+        #expect(coordinator.notice == "没有可粘贴的文字，或未允许粘贴。")
+        coordinator.openQuickReceive()
+        #expect(coordinator.notice.isEmpty)
+        coordinator.selectSendToolbar()
+        #expect(coordinator.notice.isEmpty)
+
+        // Pressing any key clears paste notice immediately
+        coordinator.pasteText()
+        #expect(coordinator.notice == "没有可粘贴的文字，或未允许粘贴。")
+        coordinator.toggleLetterShift()
+        #expect(coordinator.notice.isEmpty)
+
+        coordinator.pasteText()
+        #expect(coordinator.notice == "没有可粘贴的文字，或未允许粘贴。")
+        coordinator.showLayout("numbers")
+        #expect(coordinator.notice.isEmpty)
+        coordinator.showLayout("letters")
+
+        // Deactivating clears paste notice immediately
+        coordinator.pasteText()
+        #expect(coordinator.notice == "没有可粘贴的文字，或未允许粘贴。")
+        coordinator.deactivate()
+        #expect(coordinator.notice.isEmpty)
+
+        // Non-paste notices are preserved when clearTransientNotice is called
+        coordinator.activate()
+        coordinator.notice = "草稿无法安全保存；原文字仍保留。"
+        coordinator.clearTransientNotice()
+        #expect(coordinator.notice == "草稿无法安全保存；原文字仍保留。")
+    }
 }
 #endif
 

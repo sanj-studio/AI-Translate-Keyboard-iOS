@@ -63,11 +63,10 @@ import Observation
             // defaults or affect the existing official account connection.
             try? LegacyReceiveCleanup(directory: resolvedStore.directory).run()
             settings = try resolvedStore.settings()
-            // Former releases allowed arbitrary sending source languages. The keyboard
-            // can compose Chinese and English only; retain automatic identification
-            // while migrating other former source choices without touching targets.
-            if ![TranslationLanguage.automatic, .chinese, .english].contains(settings.source) {
-                settings = try resolvedStore.updateSettings { $0.source = .automatic }
+            // Sending translation source is fixed to Chinese; migrate any legacy source choice
+            // without touching saved target languages or receive settings.
+            if settings.source != .chinese {
+                settings = try resolvedStore.updateSettings { $0.source = .chinese }
             }
             lastSyncedSettings = settings; refresh()
             if usesLiveStore {
@@ -131,7 +130,7 @@ import Observation
         guard let store else { throw TranslationFailure.noSharedContainer }
         let edited = settings, previous = lastSyncedSettings
         let merged = try store.updateSettings { value in
-            if edited.source != previous.source { value.source = edited.source }
+            value.source = .chinese
             if edited.target != previous.target { try value.chooseTarget(edited.target) }
             if edited.tone != previous.tone { value.tone = edited.tone }
             if edited.keyboardDirectTranslation != previous.keyboardDirectTranslation { value.keyboardDirectTranslation = edited.keyboardDirectTranslation }
@@ -199,7 +198,7 @@ import Observation
         do {
             guard !translationWorking else { return false }
             guard let store else { throw TranslationFailure.noSharedContainer }
-            let request = try TranslationRequest(source: text, settings: settings, capture: capture)
+            let request = try TranslationRequest(source: text, settings: settings.normalizedForSending(), capture: capture)
             try store.enqueue(request); pending = PendingTranslation(request: request); error = nil
             return true
         } catch { self.error = error.localizedDescription; return false }

@@ -348,6 +348,7 @@ struct StandaloneKeyboardPanel: View {
         Button {
             candidatesExpanded = false; hostToolsOpen = false
             model.clearSentTranslationForSpeech()
+            model.clearTransientNotice()
             if !emojiPanelOpen { emojiCategory = model.recentEmoji.isEmpty ? "faces" : "recent" }
             emojiPanelOpen.toggle()
         } label: {
@@ -763,6 +764,7 @@ struct StandaloneKeyboardPanel: View {
 
             Button {
                 hostToolsOpen = false
+                model.clearTransientNotice()
                 if presentationGeneration != model.candidateGeneration { reloadCandidatePresentation() }
                 switch candidateDisclosure.action {
                 case .expand: candidatesExpanded = true
@@ -878,7 +880,7 @@ struct StandaloneKeyboardPanel: View {
     }
 
     private func hostDeleteKey(height: CGFloat) -> some View {
-        let openOptions = { candidatesExpanded = false; model.clearSentTranslationForSpeech(); hostToolsOpen.toggle() }
+        let openOptions = { candidatesExpanded = false; model.clearSentTranslationForSpeech(); model.clearTransientNotice(); hostToolsOpen.toggle() }
         return Image(systemName: "delete.left")
             .font(.system(size: 15, weight: .medium))
             .frame(width: 44, height: height)
@@ -1468,44 +1470,23 @@ struct StandaloneKeyboardPanel: View {
     private var languagePanel: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 6) {
-                if !model.recentMode {
-                    Picker("语言设置", selection: $model.languageSelection) {
-                        ForEach(KeyboardLanguageField.allCases, id: \.self) { field in
-                            Text(field.title).tag(field)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .accessibilityIdentifier("draft.languageField")
-                    .onChange(of: model.languageSelection) { _, _ in model.otherLanguages = false }
+                if !model.settings.favoriteTargets.isEmpty { languageSection("常用收藏", model.settings.favoriteTargets) }
+                if !model.recentMode && !model.settings.recentTargets.isEmpty { languageSection("最近使用", model.settings.recentTargets) }
+                languageSection("目标语言", model.otherLanguages ? TranslationLanguage.otherLanguages :
+                    (model.recentMode ? [.chinese] + TranslationLanguage.targetLanguages : TranslationLanguage.targetLanguages))
+                Button { model.otherLanguages.toggle() } label: {
+                    Text(model.otherLanguages ? "返回首批语言" : "其他语言")
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
-                if selectingSourceLanguage {
-                    languageSection("原文语言", [.automatic, .chinese, .english])
-                } else {
-                    if !model.settings.favoriteTargets.isEmpty { languageSection("常用收藏", model.settings.favoriteTargets) }
-                    if !model.recentMode && !model.settings.recentTargets.isEmpty { languageSection("最近使用", model.settings.recentTargets) }
-                    languageSection("目标语言", model.otherLanguages ? TranslationLanguage.otherLanguages :
-                        (model.recentMode ? [.chinese] + TranslationLanguage.targetLanguages : TranslationLanguage.targetLanguages))
-                }
-                if !selectingSourceLanguage {
-                    Button { model.otherLanguages.toggle() } label: {
-                        Text(model.otherLanguages ? "返回首批语言" : "其他语言")
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                            .contentShape(Rectangle())
-                    }
-                    .padding(.top, 8)
-                    .accessibilityIdentifier("draft.otherLanguages")
-                }
+                .padding(.top, 8)
+                .accessibilityIdentifier("draft.otherLanguages")
             }
         }.frame(maxHeight: .infinity)
     }
 
-    private var selectingSourceLanguage: Bool {
-        !model.recentMode && model.languageSelection == .source
-    }
-
     private var selectedPanelLanguage: TranslationLanguage {
-        if model.recentMode { return model.recent.direction.target }
-        return selectingSourceLanguage ? model.settings.source : model.settings.target
+        model.recentMode ? model.recent.direction.target : model.settings.target
     }
 
     private func languageSection(_ title: String, _ values: [TranslationLanguage]) -> some View {
@@ -1514,12 +1495,11 @@ struct StandaloneKeyboardPanel: View {
             ForEach(values) { language in
                 HStack {
                     Button {
-                        if selectingSourceLanguage { model.selectSourceLanguage(language) }
-                        else { model.selectLanguage(language) }
+                        model.selectLanguage(language)
                     } label: {
                         HStack { Text(language.name); Spacer(); if selectedPanelLanguage.code == language.code { Image(systemName: "checkmark") } }
                     }.accessibilityIdentifier("draft.language.\(title).\(language.code)")
-                    if !model.recentMode && !selectingSourceLanguage { Button { model.favorite(language) } label: {
+                    if !model.recentMode { Button { model.favorite(language) } label: {
                         Image(systemName: model.settings.favoriteTargetCodes.contains(language.code) ? "star.fill" : "star")
                     }.frame(width: 38, height: 32).accessibilityIdentifier("draft.favorite.\(title).\(language.code)") }
                 }.font(.system(size: 16)).frame(minHeight: 34)
