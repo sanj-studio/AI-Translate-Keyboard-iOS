@@ -1,7 +1,7 @@
 import SwiftUI
 @preconcurrency import Translation
 
-@available(iOS 26.0, *)
+@available(iOS 18.0, *)
 struct AppleTranslationLanguagesView: View {
     private struct Language: Identifiable {
         let id: String
@@ -71,7 +71,7 @@ struct AppleTranslationLanguagesView: View {
                 Form {
                     Text("语言包由 iOS 管理，也可能供其他 App 使用。")
                     Text("打开 Apple 自带的「翻译」App，轻点「…」→「语言」，查看可离线使用的语言。")
-                    Text("如果系统列表提供「删除」，可在那里移除语言包。若看不到删除选项，AI 翻译键盘无法代为删除。")
+                    Text("如果系统列表提供「删除」，可在那里移除语言包。若看不到删除选项，译键无法代为删除。")
                 }
                 .navigationTitle("删除语言包")
             }

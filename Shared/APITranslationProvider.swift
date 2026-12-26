@@ -20,6 +20,12 @@ public enum AIProviderID: String, Codable, CaseIterable, Hashable, Sendable, Ide
         }
     }
 
+    /// Remote third-party AI engines send user-submitted text to an external provider
+    /// and require explicit privacy disclosure consent before the first request.
+    public var requiresThirdPartyAIConsent: Bool {
+        self != .appleLocal
+    }
+
 }
 
 /// The old model field stays decodable so settings written by earlier builds can migrate.

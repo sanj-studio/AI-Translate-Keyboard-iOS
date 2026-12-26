@@ -453,9 +453,9 @@ import UniformTypeIdentifiers
     private func registerSimulatorKeyboardWithFullAccess() throws -> Bool {
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences"); settings.launch()
         try navigateToKeyboardList(in: settings)
-        if !settings.cells["org.example.AIChatTranslator.keyboard"].exists {
+        if !settings.cells["com.sanj.transkey.keyboard"].exists {
             try tapSettingsCell(["添加新键盘…", "添加新键盘", "Add New Keyboard…", "Add New Keyboard..."], in: settings)
-            try tapSettingsCell(["AI Chat Translator", "AI Translate"], in: settings)
+            try tapSettingsCell(["译键", "TransKey", "译键 - AI翻译键盘", "TransKey Keyboard", "AI Chat Translator", "AI Translate"], in: settings)
         }
         try openAIKeyboardSettings(in: settings)
         let access = fullAccessSwitch(in: settings)
@@ -485,9 +485,9 @@ import UniformTypeIdentifiers
     }
 
     private func openAIKeyboardSettings(in settings: XCUIApplication) throws {
-        let installed = settings.cells["org.example.AIChatTranslator.keyboard"]
+        let installed = settings.cells["com.sanj.transkey.keyboard"]
         if installed.exists && installed.isHittable { installed.tap() }
-        else { try tapSettingsCell(["AI Translate", "AI Chat Translator"], in: settings) }
+        else { try tapSettingsCell(["译键 - AI翻译键盘", "TransKey Keyboard", "译键", "TransKey", "AI Translate", "AI Chat Translator"], in: settings) }
     }
 
     private func fullAccessSwitch(in settings: XCUIApplication) -> XCUIElement {

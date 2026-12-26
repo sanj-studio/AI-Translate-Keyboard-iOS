@@ -19,7 +19,7 @@ public struct SharedStore: Sendable {
         return value
     }
 
-    static let appBundleID = bundleSetting("AICTAppBundleIdentifier") ?? "org.example.AIChatTranslator"
+    static let appBundleID = bundleSetting("AICTAppBundleIdentifier") ?? "com.sanj.transkey"
     public static let groupID = bundleSetting("AICTAppGroupIdentifier") ?? "group." + appBundleID
     static let keychainPrefix = bundleSetting("AICTKeychainPrefix") ?? ""
     static let sharedKeychainGroup = keychainPrefix + groupID
@@ -128,9 +128,11 @@ public struct SharedStore: Sendable {
         }
     }
     private func currentSettings() throws -> TranslationSettings {
-        var settings = try read(TranslationSettings.self, "settings.json") ?? TranslationSettings()
+        guard var settings = try read(TranslationSettings.self, "settings.json") else {
+            return TranslationSettings()
+        }
         if migratesRetiredProvider, ![.appleLocal, .gemini, .openAI].contains(settings.selectedProvider) {
-            settings.selectedProvider = .gemini
+            settings.selectedProvider = .appleLocal
             try write(settings, "settings.json")
         }
         return settings

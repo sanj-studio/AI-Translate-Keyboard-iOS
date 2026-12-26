@@ -79,14 +79,25 @@ public enum TranslationTone: String, Codable, CaseIterable, Sendable {
     }
 }
 
+public enum ThirdPartyAIConsentNotice {
+    public static let title = "第三方 AI 数据传输提示"
+    public static let confirmTitle = "同意并继续"
+    public static let cancelTitle = "取消"
+    public static func message(for provider: AIProviderID) -> String {
+        "使用 \(provider.displayName) 进行翻译或精译时，文本将直接发送至所选第三方 AI 服务商处理，本应用不在开发者服务器留存记录。"
+    }
+}
+
 public struct TranslationSettings: Codable, Equatable, Sendable {
     public var source: TranslationLanguage = .automatic
     public var target: TranslationLanguage = .thai
     public var tone: TranslationTone = .natural
     /// Disabled until the user explicitly opts into access-only Keychain sharing.
     public var keyboardDirectTranslation = false
-    private var savedProvider: AIProviderID = .chatGPT
-    private var appleLocalSelected: Bool?
+    /// Explicitly accepted by the user before sending text to any remote third-party AI engine.
+    public var hasAcceptedThirdPartyAIConsent = false
+    private var savedProvider: AIProviderID = .gemini
+    private var appleLocalSelected: Bool? = true
     public var selectedProvider: AIProviderID {
         get { appleLocalSelected == true ? .appleLocal : savedProvider }
         set {
@@ -104,7 +115,7 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
     public var favoriteTargetCodes: [String] = [TranslationLanguage.thai.code, TranslationLanguage.english.code, TranslationLanguage.japanese.code]
     public init() {}
     private enum CodingKeys: String, CodingKey {
-        case source, target, tone, keyboardDirectTranslation, recentTargetCodes, favoriteTargetCodes
+        case source, target, tone, keyboardDirectTranslation, hasAcceptedThirdPartyAIConsent, recentTargetCodes, favoriteTargetCodes
         case savedProvider = "selectedProvider"
         case appleLocalSelected
         case providerConfigurations, fastMode, receiveSource, receiveTarget, receiveTone, pasteOnEnteringReceiveMode
@@ -118,6 +129,7 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
         target = try values.decodeIfPresent(TranslationLanguage.self, forKey: .target) ?? .thai
         tone = try values.decodeIfPresent(TranslationTone.self, forKey: .tone) ?? .natural
         keyboardDirectTranslation = try values.decodeIfPresent(Bool.self, forKey: .keyboardDirectTranslation) ?? false
+        hasAcceptedThirdPartyAIConsent = try values.decodeIfPresent(Bool.self, forKey: .hasAcceptedThirdPartyAIConsent) ?? false
         savedProvider = try values.decodeIfPresent(AIProviderID.self, forKey: .savedProvider) ?? .chatGPT
         appleLocalSelected = try values.decodeIfPresent(Bool.self, forKey: .appleLocalSelected)
         let retired = try decoder.container(keyedBy: RetiredProviderKeys.self)
@@ -145,6 +157,9 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
     }
     public var recentTargets: [TranslationLanguage] { recentTargetCodes.compactMap { try? TranslationLanguage.resolve(code: $0) } }
     public var favoriteTargets: [TranslationLanguage] { favoriteTargetCodes.compactMap { try? TranslationLanguage.resolve(code: $0) } }
+    public var needsThirdPartyAIConsent: Bool {
+        selectedProvider.requiresThirdPartyAIConsent && !hasAcceptedThirdPartyAIConsent
+    }
     var allowsSelectedProviderOnKeyboard: Bool {
         switch selectedProvider {
         case .gemini, .appleLocal: true

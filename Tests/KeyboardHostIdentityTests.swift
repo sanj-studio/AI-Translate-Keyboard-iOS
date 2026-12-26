@@ -304,6 +304,7 @@ import UIKit
                                gate: SendGate, clipboard: @escaping () -> String? = { nil }) -> StandaloneKeyboardCoordinator {
         var settings = TranslationSettings()
         settings.selectedProvider = .gemini
+        settings.hasAcceptedThirdPartyAIConsent = true
         let model = StandaloneKeyboardCoordinator(proxy: proxy, fullAccess: { true }, localStore: store,
             readClipboardForExplicitEntry: clipboard, readSendSettings: { settings }, inlineTranslator: gate.translate)
         model.activate()

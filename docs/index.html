@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>译键 / TransKey — AI 聊天翻译键盘</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --text: #0f172a;
+      --muted: #475569;
+      --border: #e2e8f0;
+      --accent: #4f46e5;
+      --accent-soft: rgba(79, 70, 229, 0.1);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0b1120;
+        --card: #111827;
+        --text: #f1f5f9;
+        --muted: #94a3b8;
+        --border: #1e293b;
+        --accent: #818cf8;
+        --accent-soft: rgba(129, 140, 248, 0.16);
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.7;
+    }
+    header {
+      border-bottom: 1px solid var(--border);
+      background: var(--card);
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    .nav {
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 14px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .brand {
+      font-weight: 700;
+      font-size: 1.05rem;
+      color: var(--text);
+      text-decoration: none;
+    }
+    .nav-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      font-size: 0.95rem;
+    }
+    .nav-links a {
+      color: var(--muted);
+      text-decoration: none;
+      font-weight: 500;
+    }
+    .nav-links a:hover, .nav-links a.active {
+      color: var(--accent);
+    }
+    main {
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 36px 20px 64px;
+    }
+    .hero {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 32px 28px;
+      margin-bottom: 24px;
+    }
+    .badge {
+      display: inline-block;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 0.82rem;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 12px;
+    }
+    h1 {
+      margin: 0 0 10px;
+      font-size: 1.9rem;
+      line-height: 1.25;
+    }
+    .subtitle {
+      margin: 0 0 18px;
+      color: var(--muted);
+      font-size: 1rem;
+    }
+    .lang-jump {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-top: 14px;
+    }
+    .btn {
+      display: inline-block;
+      padding: 9px 16px;
+      border-radius: 10px;
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 0.92rem;
+      border: 1px solid var(--border);
+      color: var(--text);
+      background: var(--bg);
+    }
+    .btn.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 16px;
+      margin-top: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 22px;
+      text-decoration: none;
+      color: inherit;
+      display: block;
+    }
+    .card:hover {
+      border-color: var(--accent);
+    }
+    .card h2 {
+      margin: 0 0 8px;
+      font-size: 1.12rem;
+    }
+    .card p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 0.94rem;
+    }
+    .section {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 24px;
+      margin-top: 20px;
+    }
+    .section h2 {
+      margin-top: 0;
+      font-size: 1.2rem;
+    }
+    ul {
+      margin: 8px 0 0;
+      padding-left: 20px;
+      color: var(--muted);
+    }
+    li { margin-bottom: 6px; }
+    footer {
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 0 20px 40px;
+      color: var(--muted);
+      font-size: 0.88rem;
+      text-align: center;
+    }
+    a { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <header>
+    <nav class="nav">
+      <a class="brand" href="./index.html">译键 / TransKey</a>
+      <div class="nav-links">
+        <a class="active" href="./index.html">首页 Home</a>
+        <a href="./privacy.html">隐私政策 Privacy</a>
+        <a href="./support.html">支持 Support</a>
+      </div>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <span class="badge">iOS App &amp; Custom Keyboard · com.sanj.transkey</span>
+      <h1>译键 / TransKey</h1>
+      <p class="subtitle">
+        专注跨语种日常聊天的 iOS AI 翻译键盘。支持 Apple 设备端本地翻译，也支持连接你自己的 Gemini 或 OpenAI API Key，零开发者服务器留存。<br>
+        An iOS AI chat translation keyboard built for natural multilingual conversations. Works out of the box with Apple on-device translation, or directly connects with your own Gemini / OpenAI API Key with zero developer-server logging.
+      </p>
+      <div class="lang-jump">
+        <a class="btn primary" href="./privacy.html">隐私政策 / Privacy Policy</a>
+        <a class="btn" href="./support.html">技术支持 / Support</a>
+      </div>
+    </section>
+
+    <div class="grid">
+      <a class="card" href="./privacy.html">
+        <h2>隐私政策 · Privacy Policy</h2>
+        <p>了解我们的零服务端日志承诺、第三方 AI 直连声明、剪贴板与语音按需触发规则，以及卸载即清除机制。</p>
+      </a>
+      <a class="card" href="./support.html">
+        <h2>使用与支持 · Support &amp; FAQ</h2>
+        <p>查看键盘启用步骤、Apple 本地翻译语言包下载、BYOK API Key 配置指南与联系邮箱。</p>
+      </a>
+    </div>
+
+    <section class="section">
+      <h2>核心隐私原则 / Core Privacy Principles</h2>
+      <ul>
+        <li><strong>零服务端留存 / Zero Server Logs：</strong>本应用不设开发者后端服务器，不收集、不存储、不出售你的输入内容、翻译记录或个人身份数据。</li>
+        <li><strong>本地优先，第三方直连 / On-Device First &amp; Direct BYOK：</strong>默认使用 Apple 本地翻译；使用 Gemini / OpenAI 前会明确征求用户同意，文本直接发往所选服务商。</li>
+        <li><strong>按需触发 / Strictly On-Demand：</strong>剪贴板读取与语音朗读仅在用户明确点击按钮时触发，绝不后台静默监听。</li>
+        <li><strong>联系邮箱 / Contact：</strong><a href="mailto:sanjkakkoi@gmail.com">sanjkakkoi@gmail.com</a></li>
+      </ul>
+    </section>
+  </main>
+
+  <footer>
+    &copy; 译键 / TransKey · Contact: <a href="mailto:sanjkakkoi@gmail.com">sanjkakkoi@gmail.com</a>
+  </footer>
+</body>
+</html>

@@ -35,7 +35,7 @@ import Observation
             }
             lastSyncedSettings = settings; refresh()
             openAIKeyConfigured = APIProviderCredentials.hasCredential(provider: .openAI)
-            openAIStatus = openAIKeyConfigured ? "API Key 已保存在本机；尚未执行公开短句测试。" : "未配置 API Key"
+            openAIStatus = openAIKeyConfigured ? "API Key 已安全保存在本机钥匙串。" : "未配置 API Key"
             refreshGeminiKeyStatus()
         }
         catch { self.error = error.localizedDescription }
@@ -95,6 +95,9 @@ import Observation
             if edited.target != previous.target { try value.chooseTarget(edited.target) }
             if edited.tone != previous.tone { value.tone = edited.tone }
             if edited.keyboardDirectTranslation != previous.keyboardDirectTranslation { value.keyboardDirectTranslation = edited.keyboardDirectTranslation }
+            if edited.hasAcceptedThirdPartyAIConsent != previous.hasAcceptedThirdPartyAIConsent {
+                value.hasAcceptedThirdPartyAIConsent = edited.hasAcceptedThirdPartyAIConsent
+            }
             if edited.selectedProvider != previous.selectedProvider { value.selectedProvider = edited.selectedProvider }
             if edited.fastMode != previous.fastMode { value.fastMode = edited.fastMode }
             if edited.receiveSource != previous.receiveSource { value.receiveSource = edited.receiveSource }
@@ -125,6 +128,23 @@ import Observation
             try persistSettings()
         }
         catch { self.error = error.localizedDescription }
+    }
+    var needsThirdPartyAIConsent: Bool {
+        settings.needsThirdPartyAIConsent
+    }
+    func needsThirdPartyAIConsent(for provider: AIProviderID) -> Bool {
+        provider.requiresThirdPartyAIConsent && !settings.hasAcceptedThirdPartyAIConsent
+    }
+    var selectedCloudProviderMissingKey: Bool {
+        switch settings.selectedProvider {
+        case .gemini: !geminiKeyConfigured
+        case .openAI: !openAIKeyConfigured
+        default: false
+        }
+    }
+    func acceptThirdPartyAIConsent() {
+        settings.hasAcceptedThirdPartyAIConsent = true
+        saveSettings()
     }
     func prepare(text: String, capture: TextSnapshot? = nil) -> Bool {
         do {
@@ -240,7 +260,7 @@ import Observation
                 throw error
             }
             openAIKeyConfigured = true
-            openAIStatus = "API Key 已安全保存；键盘授权保持关闭，尚未执行公开短句测试。"
+            openAIStatus = "API Key 已安全保存在本机钥匙串；键盘授权默认关闭。"
             return true
         } catch {
             openAIStatus = Self.safeError(error)
@@ -267,7 +287,7 @@ import Observation
             guard try APIProviderCredentials.identity(provider: .openAI) == credentialID else {
                 throw CancellationError()
             }
-            openAIStatus = "公开短句测试完成；这不代表余额、长期可用性或其他文本质量已验证。"
+            openAIStatus = "连接测试成功，当前 API Key 可正常使用。"
             return true
         } catch {
             openAIStatus = Self.safeError(error)
@@ -293,8 +313,8 @@ import Observation
                 throw error
             }
             openAIStatus = allowed
-                ? "键盘已获准读取独立共享 Keychain 副本；仅在你点击翻译时请求 OpenAI。"
-                : "键盘授权已取消；共享 Keychain 副本已删除，主 App Key 保留。"
+                ? "已允许译键键盘使用此 API Key，仅在你点击翻译时发送请求。"
+                : "已取消键盘授权并移除共享副本，主 App 中的 API Key 保留。"
             return true
         } catch {
             openAIStatus = Self.safeError(error)
@@ -314,7 +334,7 @@ import Observation
             settings.providerConfigurations[AIProviderID.openAI.rawValue] = configuration
             try persistSettings()
             openAIKeyConfigured = false
-            openAIStatus = "本机 API Key 与键盘共享副本已删除；OpenAI 仍保持为当前选择，不会自动切换。"
+            openAIStatus = "已删除本机 OpenAI API Key 及键盘共享副本。"
         } catch {
             openAIStatus = Self.safeError(error)
             self.error = Self.safeError(error)

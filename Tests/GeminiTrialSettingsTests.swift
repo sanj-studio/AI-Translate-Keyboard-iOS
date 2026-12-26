@@ -36,9 +36,11 @@ struct FixedCloudSettingsTests {
         let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: path) }
         let store = try SharedStore(directory: path, migratesRetiredProvider: true)
-        try store.saveSettings(TranslationSettings())
+        var retired = TranslationSettings()
+        retired.selectedProvider = .chatGPT
+        try store.saveSettings(retired)
         let settings = try store.settings()
-        #expect(settings.selectedProvider == .gemini && settings.target == .thai && settings.tone == .natural)
+        #expect(settings.selectedProvider == .appleLocal && settings.target == .thai && settings.tone == .natural)
     }
 }
 

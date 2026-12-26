@@ -103,7 +103,9 @@ private struct LocalTranslationError: Error {
 
 struct AppleLocalTranslationProvider {
     func translate(_ request: TranslationRequest, trace: TranslationTrace,
-                   surface: AppleTranslationDiagnostic.Surface) async throws -> TranslationResult {
+                   surface: AppleTranslationDiagnostic.Surface,
+                   providerLabel: String? = nil,
+                   allowFallbackFromMissingKey: Bool = false) async throws -> TranslationResult {
         var diagnostic = AppleTranslationDiagnostic(surface: surface)
         defer {
             #if os(iOS) && canImport(Translation)
@@ -115,13 +117,18 @@ struct AppleLocalTranslationProvider {
             trace.recordAppleTranslation(diagnostic)
         }
         do {
-            guard request.settings.selectedProvider == .appleLocal else { throw TranslationFailure.wrongRequest }
+            guard allowFallbackFromMissingKey || request.settings.selectedProvider == .appleLocal else { throw TranslationFailure.wrongRequest }
             try request.validate()
             try Task.checkCancellation()
             #if os(iOS) && canImport(Translation)
             if #available(iOS 26.0, *) {
                 do {
-                    return try await InstalledAppleTranslation.translate(request, trace: trace, diagnostic: &diagnostic)
+                    let result = try await InstalledAppleTranslation.translate(request, trace: trace, diagnostic: &diagnostic)
+                    if let providerLabel {
+                        return try TranslationResult(requestID: result.requestID, text: result.text,
+                                                     completedAt: result.completedAt, provider: providerLabel)
+                    }
+                    return result
                 } catch let error as LocalTranslationError {
                     throw error
                 } catch let error as TranslationFailure {
@@ -157,19 +164,50 @@ enum TranslationSurface: String {
 }
 
 @MainActor enum SelectedTranslationEngine {
+    static func resolveProvider(selected: AIProviderID, hasCredential: Bool) -> (provider: AIProviderID, fellBackToLocal: Bool) {
+        switch selected {
+        case .appleLocal:
+            return (.appleLocal, false)
+        case .gemini, .openAI:
+            return hasCredential ? (selected, false) : (.appleLocal, true)
+        default:
+            return (.appleLocal, true)
+        }
+    }
+
+    private static func localSurface(for surface: TranslationSurface) -> AppleTranslationDiagnostic.Surface {
+        switch surface {
+        case .app: .appSend
+        case .appReceive: .appReceive
+        case .keyboardSend: .keyboardSend
+        case .keyboardReceive: .keyboardReceive
+        }
+    }
+
     static func translate(_ request: TranslationRequest, trace: TranslationTrace, surface: TranslationSurface,
                           cache: ShortPhraseTranslationCache? = .live) async throws -> TranslationResult {
         let provider = request.settings.selectedProvider
         switch provider {
         case .appleLocal:
-            let localSurface: AppleTranslationDiagnostic.Surface = switch surface {
-            case .app: .appSend
-            case .appReceive: .appReceive
-            case .keyboardSend: .keyboardSend
-            case .keyboardReceive: .keyboardReceive
-            }
-            return try await AppleLocalTranslationProvider().translate(request, trace: trace, surface: localSurface)
+            return try await AppleLocalTranslationProvider().translate(request, trace: trace, surface: localSurface(for: surface))
         case .gemini, .openAI:
+            let key: (secret: String, id: UUID)
+            do {
+                key = try APIProviderCredentials.readWithIdentity(provider: provider, keyboardOnly: surface.isKeyboard)
+            } catch APIProviderFailure.credentialMissing {
+                // Gracefully fall back to Apple on-device translation when no cloud API key is configured
+                // so first-time users and reviewers can complete basic translation without blocking.
+                return try await AppleLocalTranslationProvider().translate(
+                    request,
+                    trace: trace,
+                    surface: localSurface(for: surface),
+                    providerLabel: "Apple 本地翻译（未配置 \(provider.displayName) Key，已自动使用本地翻译）",
+                    allowFallbackFromMissingKey: true
+                )
+            }
+            guard request.settings.hasAcceptedThirdPartyAIConsent else {
+                throw TranslationFailure.unavailable("请先同意第三方 AI 数据传输提示后再发送；原文保留。")
+            }
             if provider == .gemini { trace.recordGeminiSurface(surface) }
             let actualModel = APITranslationProvider.effectiveModel(for: request)
             let cacheKey = ShortPhraseTranslationCache.cacheKey(for: request, actualModel: actualModel)
@@ -181,7 +219,6 @@ enum TranslationSurface: String {
                 trace.markCloud(.translationValidated)
                 return try TranslationResult(requestID: request.id, text: cachedText, provider: "\(provider.displayName) · \(actualModel)")
             }
-            let key = try APIProviderCredentials.readWithIdentity(provider: provider, keyboardOnly: surface.isKeyboard)
             trace.mark(.authorizationReady)
             trace.markCloud(.credentialRead)
             let result = try await APITranslationProvider(provider: provider, credential: key.secret, trace: trace).translate(request)
@@ -194,7 +231,13 @@ enum TranslationSurface: String {
             }
             return result
         default:
-            throw TranslationFailure.wrongRequest
+            return try await AppleLocalTranslationProvider().translate(
+                request,
+                trace: trace,
+                surface: localSurface(for: surface),
+                providerLabel: "Apple 本地翻译",
+                allowFallbackFromMissingKey: true
+            )
         }
     }
 }

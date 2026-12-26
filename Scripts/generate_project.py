@@ -29,6 +29,19 @@ pinyinResources=['ThirdParty/PinyinDecoder/Resources/dict_pinyin.dat','ThirdPart
 for p in pinyinResources: refs[p]=ref(p,'file')
 for p in resources: refs[p]=ref(p,'text.xml' if p.endswith('xcprivacy') else 'file')
 for p in ['Config/App-Info.plist','Config/Keyboard-Info.plist','Config/App.entitlements','Config/Keyboard.entitlements']: refs[p]=ref(p,'text.plist.xml')
+def variant_group(key, name, entries):
+    children = []
+    for lang, path in entries:
+        children.append(obj('lproj:'+key+':'+lang, '{isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = '+q(lang)+'; path = '+q(path)+'; sourceTree = "<group>";}'))
+    return obj('vgroup:'+key, '{isa = PBXVariantGroup; children = '+array(children)+'; name = '+q(name)+'; sourceTree = "<group>";}')
+appInfoPlistStrings = variant_group('appInfoPlist', 'InfoPlist.strings', [
+    ('en', 'Config/AppLocalization/en.lproj/InfoPlist.strings'),
+    ('zh-Hans', 'Config/AppLocalization/zh-Hans.lproj/InfoPlist.strings'),
+])
+keyboardInfoPlistStrings = variant_group('keyboardInfoPlist', 'InfoPlist.strings', [
+    ('en', 'Config/KeyboardLocalization/en.lproj/InfoPlist.strings'),
+    ('zh-Hans', 'Config/KeyboardLocalization/zh-Hans.lproj/InfoPlist.strings'),
+])
 bundle_root='$(AICT_APP_BUNDLE_ID)'
 project=uid('project'); app=uid('target:AIChatTranslator'); keyboard=uid('target:AITranslateKeyboard')
 products=[]; targets=[]
@@ -57,6 +70,8 @@ for name,folder,ptype,ext,bid in [
     sourcephase=obj('sources:'+name,'{isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = '+array(builds)+'; runOnlyForDeploymentPostprocessing = 0;}')
     rpaths=resources+[appIconCatalog]+pinyinResources if folder=='App' else ['Config/PrivacyInfo.xcprivacy']+pinyinResources if folder=='Keyboard' else []
     rbuilds=[obj('resource:'+name+p,'{isa = PBXBuildFile; fileRef = '+refs[p]+';}') for p in rpaths]
+    if folder=='App': rbuilds.append(obj('resource:'+name+'InfoPlist.strings','{isa = PBXBuildFile; fileRef = '+appInfoPlistStrings+';}'))
+    if folder=='Keyboard': rbuilds.append(obj('resource:'+name+'InfoPlist.strings','{isa = PBXBuildFile; fileRef = '+keyboardInfoPlistStrings+';}'))
     rphase=obj('resources:'+name,'{isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = '+array(rbuilds)+'; runOnlyForDeploymentPostprocessing = 0;}')
     phases=[sourcephase,rphase]; deps=[]
     settings=common|{'PRODUCT_NAME':name,'PRODUCT_BUNDLE_IDENTIFIER':bid}
@@ -76,14 +91,14 @@ for name,folder,ptype,ext,bid in [
     config=configs(name,settings)
     obj('target:'+name,'{isa = PBXNativeTarget; buildConfigurationList = '+config+'; buildPhases = '+array(phases)+'; buildRules = (); dependencies = '+array(deps)+'; name = '+name+'; productName = '+name+'; productReference = '+product+'; productType = '+q(ptype)+';}')
 productsGroup=obj('products','{isa = PBXGroup; children = '+array(products)+'; name = Products; sourceTree = "<group>";}')
-mainGroup=obj('mainGroup','{isa = PBXGroup; children = '+array(list(refs.values())+[productsGroup])+'; sourceTree = "<group>";}')
+mainGroup=obj('mainGroup','{isa = PBXGroup; children = '+array(list(refs.values())+[appInfoPlistStrings,keyboardInfoPlistStrings,productsGroup])+'; sourceTree = "<group>";}')
 pc=configs('project',{
     'CLANG_WARN_DOCUMENTATION_COMMENTS':'YES','GCC_WARN_UNINITIALIZED_AUTOS':'YES_AGGRESSIVE',
     'GCC_WARN_UNUSED_VARIABLE':'YES','ENABLE_BITCODE':'NO',
-    'AICT_APP_BUNDLE_ID':'org.example.AIChatTranslator','AICT_APP_GROUP_ID':'group.$(AICT_APP_BUNDLE_ID)',
+    'AICT_APP_BUNDLE_ID':'com.sanj.transkey','AICT_APP_GROUP_ID':'group.$(AICT_APP_BUNDLE_ID)',
     'AICT_KEYCHAIN_PREFIX':'$(DEVELOPMENT_TEAM).',
 })
-obj('project','{isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = YES; LastUpgradeCheck = 2630;}; buildConfigurationList = '+pc+'; compatibilityVersion = "Xcode 14.0"; developmentRegion = zh_CN; hasScannedForEncodings = 0; knownRegions = (en,zh_CN,Base,); mainGroup = '+mainGroup+'; productRefGroup = '+productsGroup+'; projectDirPath = ""; projectRoot = ""; targets = '+array(targets)+';}')
+obj('project','{isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = YES; LastUpgradeCheck = 2630;}; buildConfigurationList = '+pc+'; compatibilityVersion = "Xcode 14.0"; developmentRegion = "zh-Hans"; hasScannedForEncodings = 0; knownRegions = (en,"zh-Hans",zh_CN,Base,); mainGroup = '+mainGroup+'; productRefGroup = '+productsGroup+'; projectDirPath = ""; projectRoot = ""; targets = '+array(targets)+';}')
 xproj=root/'AIChatTranslator.xcodeproj'; xproj.mkdir(exist_ok=True)
 (xproj/'project.pbxproj').write_text('// !$*UTF8*$!\n{archiveVersion = 1; classes = {}; objectVersion = 56; objects = {\n'+ '\n'.join(i+' = '+v+';' for i,v in objects.items())+'\n}; rootObject = '+project+';}\n')
 scheme_dir=xproj/'xcshareddata/xcschemes'; scheme_dir.mkdir(parents=True,exist_ok=True)

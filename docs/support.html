@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>技术支持 / Support — 译键 / TransKey</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --text: #0f172a;
+      --muted: #475569;
+      --border: #e2e8f0;
+      --accent: #4f46e5;
+      --accent-soft: rgba(79, 70, 229, 0.1);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0b1120;
+        --card: #111827;
+        --text: #f1f5f9;
+        --muted: #94a3b8;
+        --border: #1e293b;
+        --accent: #818cf8;
+        --accent-soft: rgba(129, 140, 248, 0.16);
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.75;
+    }
+    header {
+      border-bottom: 1px solid var(--border);
+      background: var(--card);
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    .nav {
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 14px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .brand {
+      font-weight: 700;
+      font-size: 1.05rem;
+      color: var(--text);
+      text-decoration: none;
+    }
+    .nav-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      font-size: 0.95rem;
+    }
+    .nav-links a {
+      color: var(--muted);
+      text-decoration: none;
+      font-weight: 500;
+    }
+    .nav-links a:hover, .nav-links a.active {
+      color: var(--accent);
+    }
+    main {
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 32px 20px 64px;
+    }
+    .lang-bar {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 20px;
+      flex-wrap: wrap;
+    }
+    .pill {
+      display: inline-block;
+      padding: 6px 14px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text);
+      text-decoration: none;
+      font-size: 0.9rem;
+      font-weight: 600;
+    }
+    .pill:hover { border-color: var(--accent); color: var(--accent); }
+    .doc {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 28px;
+      margin-bottom: 24px;
+    }
+    h1 { margin: 0 0 8px; font-size: 1.7rem; }
+    .meta { color: var(--muted); font-size: 0.9rem; margin-bottom: 18px; }
+    h2 { margin: 22px 0 8px; font-size: 1.15rem; }
+    h3 { margin: 16px 0 6px; font-size: 1rem; }
+    p, li { color: var(--muted); font-size: 0.96rem; }
+    strong { color: var(--text); }
+    ol, ul { padding-left: 20px; }
+    .contact-box {
+      background: var(--accent-soft);
+      border-left: 3px solid var(--accent);
+      padding: 14px 18px;
+      border-radius: 10px;
+      margin: 16px 0;
+      color: var(--text);
+    }
+    footer {
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 0 20px 40px;
+      color: var(--muted);
+      font-size: 0.88rem;
+      text-align: center;
+    }
+    a { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <header>
+    <nav class="nav">
+      <a class="brand" href="./index.html">译键 / TransKey</a>
+      <div class="nav-links">
+        <a href="./index.html">首页 Home</a>
+        <a href="./privacy.html">隐私政策 Privacy</a>
+        <a class="active" href="./support.html">支持 Support</a>
+      </div>
+    </nav>
+  </header>
+
+  <main>
+    <div class="lang-bar">
+      <a class="pill" href="#zh">简体中文</a>
+      <a class="pill" href="#en">English</a>
+    </div>
+
+    <article id="zh" class="doc">
+      <h1>技术支持（译键 / TransKey）</h1>
+      <p class="meta">快速上手指南、常见问题与技术支持联系方式</p>
+
+      <div class="contact-box">
+        <strong>支持邮箱：</strong><a href="mailto:sanjkakkoi@gmail.com">sanjkakkoi@gmail.com</a><br>
+        反馈问题时请附上 iOS 系统版本、App 版本号及复现步骤，<strong>请勿在邮件中发送你的个人聊天隐私或 API Key</strong>。
+      </div>
+
+      <h2>一、启用「译键 - AI翻译键盘」</h2>
+      <ol>
+        <li>打开 iPhone 系统 <strong>设置 → 通用 → 键盘 → 键盘 → 添加新键盘</strong>。</li>
+        <li>选择 <strong>译键 - AI翻译键盘</strong>。</li>
+        <li>点击已添加的 <strong>译键 - AI翻译键盘</strong>，打开 <strong>允许完全访问</strong>（用于同步设置、按需粘贴与发起翻译）。</li>
+        <li>在任意聊天软件中输入时，点击键盘左下角 <strong>地球键</strong> 切换到译键键盘即可使用。</li>
+      </ol>
+
+      <h2>二、翻译引擎说明</h2>
+      <ul>
+        <li><strong>Apple 本地翻译（默认免配置）：</strong>无需 API Key，打开即可体验。如需离线翻译指定语种，请前往主应用 <strong>设置中心 → 本地语言管理</strong> 下载对应语言包。</li>
+        <li><strong>Google Gemini / OpenAI（可选 BYOK）：</strong>在 <strong>设置中心</strong> 切换引擎并输入你自己的 API Key，Key 仅加密保存在本机钥匙串中。首次使用远程 AI 引擎前，系统会弹出数据发送告知并等待你的明确同意。</li>
+      </ul>
+
+      <h2>三、常见问题（FAQ）</h2>
+      <h3>1. 不配置 API Key 可以使用吗？</h3>
+      <p>可以。新安装默认使用 Apple 本地翻译，下载所需本地语言包后即可直接翻译，无须配置任何外部账号或 API Key。</p>
+
+      <h3>2. 译键会记录我的聊天记录或后台读取剪贴板吗？</h3>
+      <p>不会。译键无开发者后端服务器，剪贴板仅在你主动点击「粘贴」或「接收翻译」时按需读取，语音朗读也仅在你点击朗读按钮时在设备本地执行。详情请参阅 <a href="./privacy.html">隐私政策</a>。</p>
+
+      <h3>3. 如何撤回第三方 AI 数据传输同意或删除 API Key？</h3>
+      <p>前往主应用 <strong>设置中心 → 隐私与数据</strong> 关闭「同意向所选第三方 AI 服务商发送待翻译文本」，或在对应引擎栏位点击「删除本机 Key」。卸载应用后本机数据也将一并清除。</p>
+    </article>
+
+    <article id="en" class="doc" lang="en">
+      <h1>Support (TransKey / 译键)</h1>
+      <p class="meta">Setup instructions, frequently asked questions, and support contact</p>
+
+      <div class="contact-box">
+        <strong>Support Email:</strong> <a href="mailto:sanjkakkoi@gmail.com">sanjkakkoi@gmail.com</a><br>
+        When reporting an issue, please include your iOS version, app version, and steps to reproduce. <strong>Never include private chat messages or API Keys in support emails.</strong>
+      </div>
+
+      <h2>1. Enable TransKey Keyboard</h2>
+      <ol>
+        <li>Open iOS <strong>Settings &rarr; General &rarr; Keyboard &rarr; Keyboards &rarr; Add New Keyboard</strong>.</li>
+        <li>Select <strong>TransKey Keyboard</strong>.</li>
+        <li>Tap <strong>TransKey Keyboard</strong> in your keyboard list and turn on <strong>Allow Full Access</strong> (required for shared settings, on-demand paste, and user-initiated translations).</li>
+        <li>In any messaging app, tap the <strong>Globe</strong> key to switch to TransKey Keyboard.</li>
+      </ol>
+
+      <h2>2. Translation Engines</h2>
+      <ul>
+        <li><strong>Apple On-Device Translation (Default):</strong> Ready to use with no API Key required. Open <strong>Settings &rarr; Local Languages</strong> in the TransKey app to download on-device language packs.</li>
+        <li><strong>Google Gemini / OpenAI (Optional BYOK):</strong> Select Gemini or OpenAI in Settings and save your own API Key locally in the iOS Keychain. Before the first remote request, TransKey asks for your explicit privacy consent.</li>
+      </ul>
+
+      <h2>3. Frequently Asked Questions</h2>
+      <h3>Can I use TransKey without an API Key?</h3>
+      <p>Yes. Fresh installations default to Apple On-Device Translation, so you can test and use translation without configuring any cloud account or API Key.</p>
+
+      <h3>Does TransKey log messages or monitor my clipboard?</h3>
+      <p>No. TransKey has zero developer servers. Clipboard access and on-device speech playback are strictly on-demand when you tap the corresponding button. See our <a href="./privacy.html#en">Privacy Policy</a> for details.</p>
+
+      <h3>How do I revoke third-party AI consent or remove my data?</h3>
+      <p>In the TransKey app, open <strong>Settings &rarr; Privacy &amp; Data</strong> to toggle off third-party AI consent, delete any stored API Key in the provider section, or clear local Pinyin learning data. Uninstalling the app removes all local data from your device.</p>
+    </article>
+  </main>
+
+  <footer>
+    &copy; 译键 / TransKey · <a href="./index.html">首页 Home</a> · <a href="./privacy.html">隐私政策 Privacy</a> · <a href="mailto:sanjkakkoi@gmail.com">sanjkakkoi@gmail.com</a>
+  </footer>
+</body>
+</html>

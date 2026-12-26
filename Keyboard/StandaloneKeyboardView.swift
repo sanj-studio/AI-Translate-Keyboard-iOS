@@ -57,6 +57,7 @@ struct StandaloneKeyboardPanel: View {
     private var hasHostPendingReview: Bool { model.hostPendingInput != nil }
 
     private var hasBlockingOverlay: Bool {
+        model.pendingThirdPartyConsent != nil ||
         model.languagePicker || hasRecovery || model.state == .translationPreview ||
         model.quickReceivePresented
     }
@@ -134,7 +135,10 @@ struct StandaloneKeyboardPanel: View {
 
                     if hasOverlay {
                         Group {
-                            if model.sendCandidates.choosing {
+                            if let consent = model.pendingThirdPartyConsent {
+                                thirdPartyConsentCard(consent)
+                            }
+                            else if model.sendCandidates.choosing {
                                 ScrollView {
                                     TranslationCandidateChoices(session: model.sendCandidates)
                                         .padding(.horizontal, 12).padding(.vertical, 6)
@@ -168,7 +172,7 @@ struct StandaloneKeyboardPanel: View {
             .background(KeyboardKeyPalette.background)
             .contentShape(Rectangle())
             .accessibilityElement(children: .contain)
-            .accessibilityLabel("AI 翻译键盘")
+            .accessibilityLabel("译键 - AI翻译键盘")
             .accessibilityIdentifier("draft.keyboardRoot")
         }
         .onAppear { reloadCandidatePresentation() }
@@ -395,12 +399,71 @@ struct StandaloneKeyboardPanel: View {
                                           onDelivery: model.receiveFromToolbar)
                     .disabled(!model.quickReceive.active)
             }.frame(minHeight: 44).padding(.horizontal, 8)
-            recentReplyContent(model.quickReceive, automaticAfterPaste: true)
+            if let consent = model.pendingThirdPartyConsent {
+                thirdPartyConsentCard(consent)
+            } else {
+                recentReplyContent(model.quickReceive, automaticAfterPaste: true)
+            }
         }
         .padding(.top, 4)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("quickReceive.panel")
+    }
+
+    private func thirdPartyConsentCard(_ consent: StandaloneKeyboardCoordinator.PendingThirdPartyConsent) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 6) {
+                Image(systemName: "hand.raised.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                Text(ThirdPartyAIConsentNotice.title)
+                    .font(.system(size: 14, weight: .semibold))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text(consent.provider.displayName)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.accentColor.opacity(0.12), in: Capsule())
+            }
+            Text(ThirdPartyAIConsentNotice.message(for: consent.provider))
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                Button {
+                    model.declineThirdPartyAIConsent()
+                } label: {
+                    Text(ThirdPartyAIConsentNotice.cancelTitle)
+                        .font(.system(size: 13, weight: .medium))
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("consent.decline")
+                Button {
+                    model.acceptThirdPartyAIConsent()
+                } label: {
+                    Text(ThirdPartyAIConsentNotice.confirmTitle)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("consent.accept")
+            }
+        }
+        .padding(12)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color(uiColor: .separator).opacity(0.4), lineWidth: 0.5))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("consent.card")
     }
 
     private func compositionSlot(height: CGFloat, width: CGFloat) -> some View {

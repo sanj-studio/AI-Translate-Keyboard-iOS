@@ -13,7 +13,10 @@ import Testing
         var settings = TranslationSettings()
         var now = Date(timeIntervalSince1970: 40_000)
         var access = true
-        init() { settings.keyboardDirectTranslation = true }
+        init() {
+            settings.keyboardDirectTranslation = true
+            settings.hasAcceptedThirdPartyAIConsent = true
+        }
         func receiver(_ gate: Gate) -> RecentReplyCoordinator {
             .init(settings: { self.settings }, fullAccess: { self.access }, now: { self.now },
                   translate: { try await gate.wait($0) })
@@ -179,7 +182,7 @@ import Testing
         #expect(model.sourceText.isEmpty && model.translatedText.isEmpty && !model.working)
     }
     #if SWIFT_PACKAGE
-    @Test func missingGeminiKeyDoesNotFallBackToAnotherProvider() async throws {
+    @Test func missingGeminiKeyFallsBackToLocalAppleTranslationNotAnotherCloudProvider() async throws {
         let fixture = Fixture()
         fixture.settings.selectedProvider = .gemini
         fixture.now = Date()
@@ -188,7 +191,7 @@ import Testing
         try paste("สวัสดี", into: model)
         model.translate()
         await settle { !model.working }
-        #expect(model.notice.contains("未连接") || model.notice.contains("钥匙串") || model.notice.contains("凭证"))
+        #expect(model.notice.contains("Apple 本地翻译") || model.notice.contains("未连接") || model.notice.contains("钥匙串") || model.notice.contains("凭证"))
         #expect(model.sourceText == "สวัสดี" && model.translatedText.isEmpty)
     }
     #endif

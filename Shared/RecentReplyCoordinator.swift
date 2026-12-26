@@ -38,6 +38,7 @@ public enum RecentPasteFailure: Sendable {
     private(set) var nativePasteEpoch = UUID()
     @ObservationIgnored var scopeIsCurrent: (() -> Bool)?
     @ObservationIgnored var onEvent: ((RecentReplyEvent) -> Void)?
+    @ObservationIgnored var onRequireThirdPartyConsent: ((AIProviderID, @escaping @MainActor () -> Void) -> Void)?
     private var sourceState: RecentSourceState = .none
     @ObservationIgnored private var pastedAt: Date?
     @ObservationIgnored private var revision = UUID()
@@ -240,6 +241,19 @@ public enum RecentPasteFailure: Sendable {
         do {
             guard direction.allowsSelectedProviderOnKeyboard else {
                 throw TranslationFailure.unavailable("请在主 App 允许所选翻译引擎在键盘使用。原文保留。")
+            }
+            if direction.needsThirdPartyAIConsent {
+                let provider = direction.selectedProvider
+                let resumeOverride = modelOverride
+                refining = false
+                if let onRequireThirdPartyConsent {
+                    onRequireThirdPartyConsent(provider) { [weak self] in
+                        self?.translate(startedAt: .now(), modelOverride: resumeOverride)
+                    }
+                } else {
+                    notice = "请先同意第三方 AI 数据传输提示后再发送；原文保留。"
+                }
+                return
             }
             let request = try TranslationRequest(source: sourceText, settings: direction, now: now(), sourceIsOCR: false, modelOverride: modelOverride)
             let id = UUID(), sourceRevision = revision
