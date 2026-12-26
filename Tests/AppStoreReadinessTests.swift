@@ -21,6 +21,122 @@ struct AppStoreReadinessTests {
         #expect(fresh.allowsSelectedProviderOnKeyboard)
         #expect(!fresh.hasAcceptedThirdPartyAIConsent)
         #expect(!fresh.needsThirdPartyAIConsent)
+        #expect(fresh.showToolbarPasteButton)
+        #expect(fresh.showEmojiButton)
+    }
+
+    @Test func legacySettingsJSONDefaultsToolbarButtonsToVisibleAndRoundTripsToggles() throws {
+        // Legacy settings.json without showToolbarPasteButton / showEmojiButton must default both to true.
+        let legacyJSON = Data(#"{"selectedProvider":"gemini","target":{"code":"ja","name":"日语"},"hasAcceptedThirdPartyAIConsent":true}"#.utf8)
+        let decoded = try JSONDecoder().decode(TranslationSettings.self, from: legacyJSON)
+        #expect(decoded.showToolbarPasteButton)
+        #expect(decoded.showEmojiButton)
+        #expect(decoded.target == .japanese)
+        #expect(decoded.hasAcceptedThirdPartyAIConsent)
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("transkey-kb-ui-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try SharedStore(directory: dir, migratesRetiredProvider: true)
+        try store.saveSettings(decoded)
+
+        // Independent toggle persistence to settings.json
+        let hidePaste = try store.updateSettings { $0.showToolbarPasteButton = false }
+        #expect(!hidePaste.showToolbarPasteButton)
+        #expect(hidePaste.showEmojiButton)
+        let reloaded1 = try SharedStore(directory: dir, migratesRetiredProvider: true).settings()
+        #expect(!reloaded1.showToolbarPasteButton && reloaded1.showEmojiButton)
+
+        let hideBoth = try store.updateSettings { $0.showEmojiButton = false }
+        #expect(!hideBoth.showToolbarPasteButton && !hideBoth.showEmojiButton)
+        let reloaded2 = try SharedStore(directory: dir, migratesRetiredProvider: true).settings()
+        #expect(!reloaded2.showToolbarPasteButton && !reloaded2.showEmojiButton)
+        #expect(reloaded2.target == .japanese && reloaded2.hasAcceptedThirdPartyAIConsent)
+
+        let restorePasteOnly = try store.updateSettings { $0.showToolbarPasteButton = true }
+        #expect(restorePasteOnly.showToolbarPasteButton && !restorePasteOnly.showEmojiButton)
+        let reloaded3 = try SharedStore(directory: dir, migratesRetiredProvider: true).settings()
+        #expect(reloaded3.showToolbarPasteButton && !reloaded3.showEmojiButton)
+    }
+
+    @Test func effectiveEngineDynamicReceiveFooterAndConsentConsistency() {
+        let apple = EffectiveTranslationEngine(selectedProvider: .appleLocal, hasCredential: false)
+        #expect(apple.isLocal && !apple.fellBackToLocal)
+        #expect(!apple.needsThirdPartyAIConsent(hasAcceptedConsent: false))
+        #expect(apple.appReceiveFooterText.contains("Apple"))
+        #expect(apple.appReceiveFooterText.contains("不上传第三方云端"))
+        #expect(apple.keyboardReceiveFooterText.contains("Apple"))
+        #expect(apple.keyboardReceiveFooterText.contains("不上传第三方云端"))
+
+        // Cloud provider without key falls back to Apple local: no third-party consent, local footer.
+        for cloud in [AIProviderID.gemini, .openAI] {
+            let fallback = EffectiveTranslationEngine(selectedProvider: cloud, hasCredential: false)
+            #expect(fallback.isLocal && fallback.fellBackToLocal)
+            #expect(!fallback.needsThirdPartyAIConsent(hasAcceptedConsent: false))
+            #expect(fallback.appReceiveFooterText.contains("Apple"))
+            #expect(!fallback.appReceiveFooterText.contains(cloud.displayName))
+            #expect(fallback.keyboardReceiveFooterText.contains("Apple"))
+            #expect(!fallback.keyboardReceiveFooterText.contains(cloud.displayName))
+
+            // Cloud provider WITH key uses remote provider: requires consent until accepted, dynamic provider name in footer.
+            let active = EffectiveTranslationEngine(selectedProvider: cloud, hasCredential: true)
+            #expect(!active.isLocal && !active.fellBackToLocal)
+            #expect(active.effectiveProvider == cloud)
+            #expect(active.needsThirdPartyAIConsent(hasAcceptedConsent: false))
+            #expect(!active.needsThirdPartyAIConsent(hasAcceptedConsent: true))
+            #expect(active.appReceiveFooterText.contains(cloud.displayName))
+            #expect(active.appReceiveFooterText.contains("不写入聊天框"))
+            #expect(active.keyboardReceiveFooterText.contains(cloud.displayName))
+            #expect(active.keyboardReceiveFooterText.contains("不写入聊天框"))
+        }
+    }
+
+    @Test @MainActor func receiveCoordinatorSkipsConsentAndShowsLocalFooterWhenKeyMissing() async throws {
+        @MainActor final class Spy {
+            var settings = TranslationSettings()
+            var hasKey = false
+            var promptedProvider: AIProviderID?
+            var sentCount = 0
+            func record(_ request: TranslationRequest) throws -> TranslationResult {
+                sentCount += 1
+                return try TranslationResult(requestID: request.id, text: "你好", provider: "TEST_FIXTURE")
+            }
+        }
+        let spy = Spy()
+        spy.settings.selectedProvider = .gemini
+        spy.settings.hasAcceptedThirdPartyAIConsent = false
+
+        let receiver = RecentReplyCoordinator(
+            settings: { spy.settings },
+            fullAccess: { true },
+            now: { Date() },
+            hasCredential: { _ in spy.hasKey },
+            translate: { request in try await spy.record(request) }
+        )
+        receiver.onRequireThirdPartyConsent = { provider, _ in
+            spy.promptedProvider = provider
+        }
+        receiver.activate()
+        #expect(receiver.effectiveEngine.isLocal)
+        #expect(receiver.effectiveEngine.fellBackToLocal)
+        #expect(receiver.effectiveEngine.keyboardReceiveFooterText.contains("Apple"))
+
+        let token = try #require(receiver.beginPaste())
+        receiver.acceptPaste(text: "Hello", token: token)
+        receiver.translate()
+        for _ in 0..<1_000 where spy.sentCount == 0 { await Task.yield() }
+        #expect(spy.promptedProvider == nil)
+        #expect(spy.sentCount == 1)
+
+        // Once key becomes available, effective engine switches to Gemini and consent is enforced.
+        spy.hasKey = true
+        receiver.reload()
+        #expect(receiver.effectiveEngine.effectiveProvider == .gemini)
+        #expect(receiver.effectiveEngine.keyboardReceiveFooterText.contains("Gemini"))
+        let token2 = try #require(receiver.beginPaste())
+        receiver.acceptPaste(text: "World", token: token2)
+        receiver.translate()
+        #expect(spy.promptedProvider == .gemini)
+        #expect(spy.sentCount == 1)
     }
 
     @Test func thirdPartyConsentStateRoundTripsAndGatesRemoteProvidersOnly() throws {
@@ -218,6 +334,198 @@ import UIKit
         #expect(try sharedStore.settings().hasAcceptedThirdPartyAIConsent)
         for _ in 0..<1_000 where requestCount == 0 { await Task.yield() }
         #expect(requestCount == 1)
+    }
+
+    @Test func keyboardSendSkipsInlineConsentWhenCloudProviderFallsBackWithoutKey() async throws {
+        try HostProxy.installObjectiveCGetter()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("kb-fallback-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let draftStore = try KeyboardDraftStore(directory: dir)
+        let sharedStore = try SharedStore(directory: dir.appendingPathComponent("shared"))
+        try sharedStore.updateSettings {
+            $0.selectedProvider = .gemini
+            $0.hasAcceptedThirdPartyAIConsent = false
+        }
+
+        let host = HostProxy()
+        var requestCount = 0
+        let coordinator = StandaloneKeyboardCoordinator(
+            proxy: { host },
+            fullAccess: { true },
+            localStore: draftStore,
+            readSendSettings: { try sharedStore.settings() },
+            persistThirdPartyConsent: {
+                _ = try sharedStore.updateSettings { $0.hasAcceptedThirdPartyAIConsent = true }
+            },
+            hasKeyboardCredential: { _ in false },
+            inlineTranslator: { request in
+                requestCount += 1
+                return try TranslationResult(requestID: request.id, text: "Hello", provider: "Apple 本地翻译")
+            }
+        )
+        coordinator.activate()
+        host.text = ""
+        host.cursor = 0
+        coordinator.hostChanged()
+        coordinator.type("你好")
+
+        coordinator.translate()
+        #expect(coordinator.effectiveSendEngine.isLocal && coordinator.effectiveSendEngine.fellBackToLocal)
+        #expect(coordinator.pendingThirdPartyConsent == nil)
+        for _ in 0..<1_000 where requestCount == 0 { await Task.yield() }
+        #expect(requestCount == 1)
+        #expect(try !sharedStore.settings().hasAcceptedThirdPartyAIConsent)
+    }
+}
+#endif
+
+#if !SWIFT_PACKAGE && canImport(UIKit) && targetEnvironment(simulator)
+import SwiftUI
+
+@MainActor @Suite(.serialized) struct KeyboardInterfaceManagementPanelTests {
+    @MainActor private final class HostProxy: NSObject, UITextDocumentProxy {
+        let documentIdentifier = UUID()
+        var hasText: Bool { true }
+        var documentInputMode: UITextInputMode? { nil }
+        var selectedText: String? { nil }
+        var documentContextBeforeInput: String? { "Hello" }
+        var documentContextAfterInput: String? { nil }
+        func insertText(_ text: String) {}
+        func deleteBackward() {}
+        func adjustTextPosition(byCharacterOffset offset: Int) {}
+        func setMarkedText(_ markedText: String, selectedRange: NSRange) {}
+        func unmarkText() {}
+    }
+
+    @Test func toolbarPasteAndEmojiButtonsRespectSettingsVisibility() async throws {
+        let dictionary = try #require(Bundle.main.url(forResource: "dict_pinyin", withExtension: "dat"))
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("kb-ui-visibility-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let localStore = try KeyboardDraftStore(directory: dir.appendingPathComponent("drafts"))
+        let sharedStore = try SharedStore(directory: dir.appendingPathComponent("shared"))
+
+        let hostProxy = HostProxy()
+        let model = StandaloneKeyboardCoordinator(
+            proxy: { hostProxy },
+            fullAccess: { true },
+            localStore: localStore,
+            dictionaryURL: dictionary,
+            readSendSettings: { try sharedStore.settings() }
+        )
+        model.activate()
+        model.enterHostEditing()
+        model.refresh()
+
+        final class FrameProbe { var frames: [String: CGRect] = [:] }
+        let probe = FrameProbe()
+        let size = CGSize(width: 390, height: 308)
+        let panel = StandaloneKeyboardPanel(model: model)
+            .frame(width: size.width, height: size.height)
+            .coordinateSpace(name: KeyboardTestKeyFrames.coordinateSpace)
+            .onPreferenceChange(KeyboardTestKeyFrames.self) { frames in
+                Task { @MainActor in probe.frames = frames }
+            }
+            .environment(\.colorScheme, .light)
+        let canvas = try await makeHostingCanvas(panel.ignoresSafeArea(), size: size)
+        defer { canvas.close() }
+
+        func waitForFrames(_ predicate: @escaping ([String: CGRect]) -> Bool) async throws -> [String: CGRect] {
+            for _ in 0..<40 {
+                canvas.canvas.setNeedsLayout()
+                canvas.canvas.layoutIfNeeded()
+                canvas.hostView.layoutIfNeeded()
+                if predicate(probe.frames) { return probe.frames }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            return probe.frames
+        }
+
+        // Default: both paste and emoji buttons visible
+        let allVisible = try await waitForFrames { $0["draft.paste"] != nil && $0["draft.emojiToolbar"] != nil }
+        let translateWithPaste = try #require(allVisible["draft.translate"])
+        let receiveWithPaste = try #require(allVisible["quickReceive.open"])
+        let pasteFrame = try #require(allVisible["draft.paste"])
+        let emojiFrame = try #require(allVisible["draft.emojiToolbar"])
+        let expandFrame = try #require(allVisible["draft.expandCandidates"])
+        #expect(pasteFrame.width > 0 && emojiFrame.width > 0 && expandFrame.width > 0)
+        #expect(pasteFrame.minX >= receiveWithPaste.maxX - 1)
+        #expect(emojiFrame.maxX <= expandFrame.minX + 1)
+
+        // Hide paste button only: toolbar tabs expand naturally while emoji & chevron remain
+        try sharedStore.updateSettings {
+            $0.showToolbarPasteButton = false
+            $0.showEmojiButton = true
+        }
+        model.refresh()
+        let noPaste = try await waitForFrames { $0["draft.paste"] == nil && $0["draft.emojiToolbar"] != nil }
+        #expect(noPaste["draft.paste"] == nil)
+        let translateWithoutPaste = try #require(noPaste["draft.translate"])
+        let receiveWithoutPaste = try #require(noPaste["quickReceive.open"])
+        #expect(translateWithoutPaste.width > translateWithPaste.width)
+        #expect(receiveWithoutPaste.width > receiveWithPaste.width)
+        #expect(noPaste["draft.emojiToolbar"] != nil)
+        #expect(noPaste["draft.expandCandidates"] != nil)
+
+        // Hide emoji button only: paste returns, emoji disappears, chevron stays flush-right
+        try sharedStore.updateSettings {
+            $0.showToolbarPasteButton = true
+            $0.showEmojiButton = false
+        }
+        model.refresh()
+        let noEmoji = try await waitForFrames { $0["draft.paste"] != nil && $0["draft.emojiToolbar"] == nil }
+        #expect(noEmoji["draft.paste"] != nil)
+        #expect(noEmoji["draft.emojiToolbar"] == nil)
+        let expandWithoutEmoji = try #require(noEmoji["draft.expandCandidates"])
+        #expect(abs(expandWithoutEmoji.maxX - expandFrame.maxX) < 1.0)
+
+        // Hide both buttons: neither appears, toolbar tabs & chevron remain intact
+        try sharedStore.updateSettings {
+            $0.showToolbarPasteButton = false
+            $0.showEmojiButton = false
+        }
+        model.refresh()
+        let hideBoth = try await waitForFrames { $0["draft.paste"] == nil && $0["draft.emojiToolbar"] == nil }
+        #expect(hideBoth["draft.paste"] == nil)
+        #expect(hideBoth["draft.emojiToolbar"] == nil)
+        #expect(hideBoth["draft.translate"] != nil)
+        #expect(hideBoth["quickReceive.open"] != nil)
+        let expandHideBoth = try #require(hideBoth["draft.expandCandidates"])
+        #expect(abs(expandHideBoth.maxX - expandFrame.maxX) < 1.0)
+    }
+
+    private struct Canvas { let canvas: UIView; let hostView: UIView; let close: () -> Void }
+    private func makeHostingCanvas<V: View>(_ content: V, size: CGSize) async throws -> Canvas {
+        func scene() -> UIWindowScene? {
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive }
+        }
+        var available = scene()
+        for _ in 0..<50 where available == nil { try await Task.sleep(for: .milliseconds(100)); available = scene() }
+        let active = try #require(available)
+        let prior = active.windows.first { $0.isKeyWindow }
+        let container = UIViewController(), host = UIHostingController(rootView: content)
+        let window = UIWindow(windowScene: active)
+        window.overrideUserInterfaceStyle = .light
+        window.rootViewController = container
+        window.windowLevel = .alert + 1
+        let canvas = UIView(frame: CGRect(origin: .zero, size: size))
+        canvas.backgroundColor = .systemBackground
+        container.view.addSubview(canvas)
+        container.addChild(host)
+        host.view.frame = CGRect(origin: .zero, size: size)
+        host.view.autoresizingMask = []
+        canvas.addSubview(host.view)
+        host.didMove(toParent: container)
+        window.makeKeyAndVisible()
+        canvas.layoutIfNeeded()
+        host.view.layoutIfNeeded()
+        return .init(canvas: canvas, hostView: host.view, close: {
+            host.willMove(toParent: nil)
+            host.view.removeFromSuperview()
+            host.removeFromParent()
+            window.isHidden = true
+            window.rootViewController = nil
+            prior?.makeKey()
+        })
     }
 }
 #endif

@@ -106,6 +106,12 @@ import Observation
             if edited.pasteOnEnteringReceiveMode != previous.pasteOnEnteringReceiveMode {
                 value.pasteOnEnteringReceiveMode = edited.pasteOnEnteringReceiveMode
             }
+            if edited.showToolbarPasteButton != previous.showToolbarPasteButton {
+                value.showToolbarPasteButton = edited.showToolbarPasteButton
+            }
+            if edited.showEmojiButton != previous.showEmojiButton {
+                value.showEmojiButton = edited.showEmojiButton
+            }
             for key in Set(edited.providerConfigurations.keys).union(previous.providerConfigurations.keys) {
                 if edited.providerConfigurations[key] != previous.providerConfigurations[key] {
                     value.providerConfigurations[key] = edited.providerConfigurations[key]
@@ -129,16 +135,37 @@ import Observation
         }
         catch { self.error = error.localizedDescription }
     }
+    var selectedProviderHasCredential: Bool {
+        hasCredential(for: settings.selectedProvider)
+    }
+    var effectiveTranslationEngine: EffectiveTranslationEngine {
+        EffectiveTranslationEngine(
+            selectedProvider: settings.selectedProvider,
+            hasCredential: selectedProviderHasCredential
+        )
+    }
     var needsThirdPartyAIConsent: Bool {
-        settings.needsThirdPartyAIConsent
+        effectiveTranslationEngine.needsThirdPartyAIConsent(
+            hasAcceptedConsent: settings.hasAcceptedThirdPartyAIConsent
+        )
     }
     func needsThirdPartyAIConsent(for provider: AIProviderID) -> Bool {
-        provider.requiresThirdPartyAIConsent && !settings.hasAcceptedThirdPartyAIConsent
+        EffectiveTranslationEngine(
+            selectedProvider: provider,
+            hasCredential: hasCredential(for: provider)
+        ).needsThirdPartyAIConsent(hasAcceptedConsent: settings.hasAcceptedThirdPartyAIConsent)
     }
     var selectedCloudProviderMissingKey: Bool {
         switch settings.selectedProvider {
         case .gemini: !geminiKeyConfigured
         case .openAI: !openAIKeyConfigured
+        default: false
+        }
+    }
+    private func hasCredential(for provider: AIProviderID) -> Bool {
+        switch provider {
+        case .gemini: geminiKeyConfigured
+        case .openAI: openAIKeyConfigured
         default: false
         }
     }

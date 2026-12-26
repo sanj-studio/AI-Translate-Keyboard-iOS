@@ -186,6 +186,9 @@ struct StandaloneKeyboardPanel: View {
         .onChange(of: model.lifecycle.mode) { _, _ in
             candidatesExpanded = false; emojiPanelOpen = false; hostToolsOpen = false
         }
+        .onChange(of: model.settings.showEmojiButton) { _, visible in
+            if !visible { emojiPanelOpen = false }
+        }
         .onDisappear {
             candidatesExpanded = false; emojiPanelOpen = false; hostToolsOpen = false
             model.stopSpeaking()
@@ -272,6 +275,7 @@ struct StandaloneKeyboardPanel: View {
             .accessibilityAddTraits(!receiving ? .isSelected : [])
             .disabled(!receiving && !model.inlineWorking &&
                       (!translationAvailable || model.languagePicker || hostToolsOpen || candidateDisclosure.isExpanded))
+            .captureKeyboardTestFrame("draft.translate")
 
             Button(action: selectReceiveToolbar) {
                 tabTitle("接收翻译", selected: receiving, height: height)
@@ -279,8 +283,9 @@ struct StandaloneKeyboardPanel: View {
             .accessibilityIdentifier("quickReceive.open")
             .accessibilityAddTraits(receiving ? .isSelected : [])
             .disabled(!receiving && !canOpenReceive)
+            .captureKeyboardTestFrame("quickReceive.open")
 
-            if !receiving {
+            if !receiving, model.settings.showToolbarPasteButton {
                 Button { model.pasteText() } label: {
                     Image(systemName: "doc.on.clipboard")
                         .font(.system(size: 19, weight: .medium))
@@ -291,6 +296,7 @@ struct StandaloneKeyboardPanel: View {
                 .accessibilityLabel("粘贴")
                 .accessibilityHint("将剪贴板文字粘贴到当前输入位置")
                 .disabled(!canOpenReceive || hasBlockingOverlay)
+                .captureKeyboardTestFrame("draft.paste")
             }
         }
         .buttonStyle(.plain)
@@ -357,6 +363,7 @@ struct StandaloneKeyboardPanel: View {
         .accessibilityIdentifier("draft.emojiToolbar")
         .accessibilityLabel(emojiPanelOpen ? "关闭表情符号" : "表情符号")
         .disabled(isWaiting || hasBlockingOverlay || model.inlineWorking)
+        .captureKeyboardTestFrame("draft.emojiToolbar")
     }
 
     private func shortLanguageName(_ language: TranslationLanguage) -> String {
@@ -663,8 +670,9 @@ struct StandaloneKeyboardPanel: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityIdentifier("recent.content")
 
-            Text("仅在键盘内显示，不写入聊天框")
+            Text(receive.effectiveEngine.keyboardReceiveFooterText)
                 .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                .minimumScaleFactor(0.85)
                 .frame(maxWidth: .infinity).padding(.bottom, 2)
                 .accessibilityIdentifier("recent.privacyFooter")
         }
@@ -812,7 +820,9 @@ struct StandaloneKeyboardPanel: View {
             .disabled(emojiPanelOpen)
             .accessibilityHidden(emojiPanelOpen)
 
-            emojiButton(height: height)
+            if model.settings.showEmojiButton {
+                emojiButton(height: height)
+            }
 
             Button {
                 hostToolsOpen = false
@@ -834,6 +844,7 @@ struct StandaloneKeyboardPanel: View {
             .allowsHitTesting(!emojiPanelOpen)
             .disabled(isWaiting || emojiPanelOpen)
             .accessibilityHidden(emojiPanelOpen)
+            .captureKeyboardTestFrame("draft.expandCandidates")
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 5)

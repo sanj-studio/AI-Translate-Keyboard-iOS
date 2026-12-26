@@ -120,7 +120,7 @@ struct SendTranslationView: View {
                         pendingConsentAction = nil
                     }
                 } message: {
-                    Text(ThirdPartyAIConsentNotice.message(for: model.settings.selectedProvider))
+                    Text(ThirdPartyAIConsentNotice.message(for: model.effectiveTranslationEngine.effectiveProvider))
                 }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .background { model.invalidateSendDraft() }
@@ -245,8 +245,9 @@ struct ReceiveTranslationTestView: View {
                         Text(error).foregroundStyle(.red)
                             .accessibilityIdentifier("receive.error")
                     }
-                    Text("可粘贴或手动输入外语文本，点击翻译查看中文译文。仅在你点击粘贴时读取剪贴板，不会影响聊天软件中的消息。")
+                    Text(model.effectiveTranslationEngine.appReceiveFooterText)
                         .font(.footnote).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("receive.engineFooter")
                 }.padding()
             }
             .navigationTitle("接收翻译")
@@ -257,7 +258,7 @@ struct ReceiveTranslationTestView: View {
                 }
                 Button(ThirdPartyAIConsentNotice.cancelTitle, role: .cancel) {}
             } message: {
-                Text(ThirdPartyAIConsentNotice.message(for: model.settings.selectedProvider))
+                Text(ThirdPartyAIConsentNotice.message(for: model.effectiveTranslationEngine.effectiveProvider))
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background { candidates.cancel() }
@@ -306,7 +307,6 @@ struct ReceiveTranslationTestView: View {
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
-    @State private var showingOtherLanguages = false
     @State private var personalizationEnabled = true
     @State private var personalizationAvailable = false
     @State private var confirmingLearningClear = false
@@ -528,6 +528,14 @@ struct SettingsView: View {
                     Text("词频只保存在此设备上。键盘能访问共享容器时，新拼音组合会应用这里的设置。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
+                Section("键盘界面管理") {
+                    Toggle("显示顶栏粘贴按钮", isOn: $model.settings.showToolbarPasteButton)
+                        .accessibilityIdentifier("settings.showToolbarPasteButton")
+                    Toggle("显示候选栏表情按钮", isOn: $model.settings.showEmojiButton)
+                        .accessibilityIdentifier("settings.showEmojiButton")
+                    Text("关闭后，译键键盘将隐藏对应按钮，保持工具栏与候选栏更简洁。修改会即时同步到键盘。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 Section("最近翻译耗时") {
                     NavigationLink("OpenAI API 诊断详情") { OpenAIDiagnosticDetailsView() }
                     NavigationLink("Gemini API 诊断详情") { OpenAIDiagnosticDetailsView(provider: .gemini) }
@@ -585,7 +593,6 @@ struct SettingsView: View {
                     Picker("译文语言", selection: Binding(get: { model.settings.target }, set: { chooseTarget($0) })) {
                         ForEach(languageOptions) { Text($0.name).tag($0) }
                     }.accessibilityIdentifier("settings.targetLanguage")
-                    Button("其他语言与地区…") { showingOtherLanguages = true }.accessibilityIdentifier("settings.moreLanguages")
                     Picker("语气", selection: $model.settings.tone) {
                         ForEach(TranslationTone.allCases, id: \.self) { Text($0.title).tag($0) }
                     }.accessibilityIdentifier("settings.tone")
@@ -662,41 +669,7 @@ struct SettingsView: View {
                 }
                 Button("取消", role: .cancel) {}
             }
-                .sheet(isPresented: $showingOtherLanguages) {
-                    OtherTranslationLanguageView { language in chooseTarget(language) }
-                }
                 .onDisappear { openAIKey = ""; geminiKey = "" }
-        }
-    }
-}
-
-struct OtherTranslationLanguageView: View {
-    let choose: (TranslationLanguage) -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var code = ""
-    @State private var error: String?
-    private func select(_ language: TranslationLanguage) { choose(language); dismiss() }
-    var body: some View {
-        NavigationStack {
-            List {
-                Section("其他语言") {
-                    ForEach(TranslationLanguage.otherLanguages) { language in
-                        Button(language.name) { select(language) }
-                    }
-                }
-                Section("语言地区变体") {
-                    TextField("例如 en-US 或 pt-BR", text: $code)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .accessibilityIdentifier("settings.customLanguageCode")
-                    Button("使用语言标识") {
-                        do { select(try TranslationLanguage.resolve(code: code)) }
-                        catch { self.error = error.localizedDescription }
-                    }.accessibilityIdentifier("settings.applyLanguageCode")
-                    if let error { Text(error).foregroundStyle(.red).font(.footnote) }
-                    Text("支持列表中的常用语言及系统可识别的地区语言标识（如 en-US、pt-BR）。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-            }.navigationTitle("其他语言").toolbar { Button("关闭") { dismiss() } }
         }
     }
 }

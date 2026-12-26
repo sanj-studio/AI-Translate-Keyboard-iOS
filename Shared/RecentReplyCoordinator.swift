@@ -31,6 +31,7 @@ public enum RecentPasteFailure: Sendable {
     private(set) var refining = false
     private(set) var pasting = false
     private(set) var direction = TranslationSettings().receiveSettings
+    private(set) var effectiveEngine = EffectiveTranslationEngine(selectedProvider: .appleLocal, hasCredential: false)
     private(set) var requestID: UUID?
     private(set) var active = false
     // Revokes a framework-owned, not-yet-decoded native paste. It is not a
@@ -47,14 +48,32 @@ public enum RecentPasteFailure: Sendable {
     @ObservationIgnored private let readSettings: () throws -> TranslationSettings
     @ObservationIgnored private let fullAccess: () -> Bool
     @ObservationIgnored private let now: () -> Date
+    @ObservationIgnored private let hasKeyboardCredential: (AIProviderID) -> Bool
     @ObservationIgnored private let translateRequest: (@Sendable (TranslationRequest) async throws -> TranslationResult)?
 
     init(settings: @escaping () throws -> TranslationSettings = { try SharedStore.live().settings() },
          fullAccess: @escaping () -> Bool,
          now: @escaping () -> Date = { Date() },
+         hasCredential: ((AIProviderID) -> Bool)? = nil,
          translate: (@Sendable (TranslationRequest) async throws -> TranslationResult)? = nil) {
         self.readSettings = settings; self.fullAccess = fullAccess; self.now = now; self.translateRequest = translate
+        if let hasCredential {
+            self.hasKeyboardCredential = hasCredential
+        } else if translate != nil {
+            self.hasKeyboardCredential = { $0 != .appleLocal }
+        } else {
+            self.hasKeyboardCredential = { APIProviderCredentials.hasCredential(provider: $0, keyboardOnly: true) }
+        }
         direction.source = .automatic
+        refreshEffectiveEngine()
+    }
+    private func refreshEffectiveEngine() {
+        let selected = direction.selectedProvider
+        let resolved = EffectiveTranslationEngine(
+            selectedProvider: selected,
+            hasCredential: hasKeyboardCredential(selected)
+        )
+        if effectiveEngine != resolved { effectiveEngine = resolved }
     }
     var sourceLanguageName: String { "自动识别" }
     var targetLanguageName: String { direction.target.name }
@@ -110,6 +129,7 @@ public enum RecentPasteFailure: Sendable {
             cancel(); translatedText = ""; requestID = nil; revision = UUID()
         }
         direction = fresh
+        refreshEffectiveEngine()
         notice = "接收目标已切换为\(fresh.target.name)。原文保留，点击翻译后才提交。"
     }
     func deactivate() {
@@ -127,13 +147,14 @@ public enum RecentPasteFailure: Sendable {
                 notice = "上一条消息已过期，正在粘贴新消息…"
             } else { clear(); notice = "本次消息已过期，请重新粘贴。" }
         }
-        guard fullAccess() else { candidates.invalidateIfNeeded(); return }
+        guard fullAccess() else { refreshEffectiveEngine(); candidates.invalidateIfNeeded(); return }
         do {
             var fresh = try readSettings().receiveSettings; fresh.source = .automatic
             if !Self.sameConfiguration(direction, fresh) { cancel(); translatedText = ""; requestID = nil; revision = UUID() }
             direction = fresh
+            refreshEffectiveEngine()
             candidates.invalidateIfNeeded()
-        } catch { cancel(); translatedText = ""; requestID = nil; notice = "接收语言设置暂不可用，原文仍保留；请在主 App 检查设置。" }
+        } catch { cancel(); translatedText = ""; requestID = nil; refreshEffectiveEngine(); notice = "接收语言设置暂不可用，原文仍保留；请在主 App 检查设置。" }
     }
     /// Only the explicit Receive Translation action can paste and translate in one step.
     /// The legacy mode keeps its opt-in behavior and never starts translation on entry.
@@ -242,8 +263,9 @@ public enum RecentPasteFailure: Sendable {
             guard direction.allowsSelectedProviderOnKeyboard else {
                 throw TranslationFailure.unavailable("请在主 App 允许所选翻译引擎在键盘使用。原文保留。")
             }
-            if direction.needsThirdPartyAIConsent {
-                let provider = direction.selectedProvider
+            refreshEffectiveEngine()
+            if effectiveEngine.needsThirdPartyAIConsent(hasAcceptedConsent: direction.hasAcceptedThirdPartyAIConsent) {
+                let provider = effectiveEngine.effectiveProvider
                 let resumeOverride = modelOverride
                 refining = false
                 if let onRequireThirdPartyConsent {

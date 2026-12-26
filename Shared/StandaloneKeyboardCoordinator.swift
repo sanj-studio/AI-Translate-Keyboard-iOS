@@ -256,6 +256,7 @@ enum KeyboardReturnAction: Equatable {
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let readSendSettings: () throws -> TranslationSettings
     @ObservationIgnored private let persistThirdPartyConsent: () throws -> Void
+    @ObservationIgnored private let hasKeyboardCredential: (AIProviderID) -> Bool
     @ObservationIgnored private let inlineTranslator: (@MainActor (TranslationRequest) async throws -> TranslationResult)?
     private struct ToolbarPaste {
         let id = UUID()
@@ -302,6 +303,7 @@ enum KeyboardReturnAction: Equatable {
          persistThirdPartyConsent: @escaping () throws -> Void = {
              _ = try SharedStore.live().updateSettings { $0.hasAcceptedThirdPartyAIConsent = true }
          },
+         hasKeyboardCredential: ((AIProviderID) -> Bool)? = nil,
          inlineTranslator: (@MainActor (TranslationRequest) async throws -> TranslationResult)? = nil,
          speech: KeyboardSpeechSynthesizer? = nil) {
         self.proxy = proxy; self.fullAccessProvider = fullAccess
@@ -313,16 +315,23 @@ enum KeyboardReturnAction: Equatable {
         self.now = now
         self.readSendSettings = readSendSettings
         self.persistThirdPartyConsent = persistThirdPartyConsent
+        if let hasKeyboardCredential {
+            self.hasKeyboardCredential = hasKeyboardCredential
+        } else if inlineTranslator != nil {
+            self.hasKeyboardCredential = { $0 != .appleLocal }
+        } else {
+            self.hasKeyboardCredential = { APIProviderCredentials.hasCredential(provider: $0, keyboardOnly: true) }
+        }
         self.inlineTranslator = inlineTranslator
         self.speech = speech ?? KeyboardSpeechSynthesizer()
-        self.recent = recentCoordinator ?? RecentReplyCoordinator(fullAccess: fullAccess)
+        self.recent = recentCoordinator ?? RecentReplyCoordinator(fullAccess: fullAccess, hasCredential: hasKeyboardCredential)
         let isFixture = Self.isInputLabFixture
         self.quickReceive = quickReceiveCoordinator ?? RecentReplyCoordinator(settings: {
             var settings = try SharedStore.live().settings()
             settings.receiveTarget = .chinese
             if isFixture { settings.keyboardDirectTranslation = true }
             return settings
-        }, fullAccess: fullAccess, now: now, translate: Self.quickReceiveFixture)
+        }, fullAccess: fullAccess, now: now, hasCredential: hasKeyboardCredential, translate: Self.quickReceiveFixture)
         self.quickReceive.scopeIsCurrent = { [weak self] in
             guard let self, let point = self.quickReceivePoint else { return false }
             return self.canShowQuickReceive && (try? self.currentPoint()) == point
@@ -2706,8 +2715,9 @@ enum KeyboardReturnAction: Equatable {
             if state == .hostEditing { reportInlineSend(message) } else { notice = message }
             return
         }
-        if settings.needsThirdPartyAIConsent {
-            requestThirdPartyConsent(for: settings.selectedProvider) { [weak self] in
+        let resolvedEngine = effectiveSendEngine
+        if resolvedEngine.needsThirdPartyAIConsent(hasAcceptedConsent: settings.hasAcceptedThirdPartyAIConsent) {
+            requestThirdPartyConsent(for: resolvedEngine.effectiveProvider) { [weak self] in
                 self?.translate()
             }
             return
@@ -2839,6 +2849,14 @@ enum KeyboardReturnAction: Equatable {
         return (try? currentPoint()) == offered
     }
 
+    var effectiveSendEngine: EffectiveTranslationEngine {
+        let selected = settings.selectedProvider
+        return EffectiveTranslationEngine(
+            selectedProvider: selected,
+            hasCredential: hasKeyboardCredential(selected)
+        )
+    }
+
     func requestThirdPartyConsent(for provider: AIProviderID, resume: @escaping @MainActor () -> Void) {
         pendingThirdPartyConsent = .init(provider: provider)
         pendingThirdPartyConsentResume = resume
@@ -2871,8 +2889,9 @@ enum KeyboardReturnAction: Equatable {
 
     func translateVisibleHostText() {
         guard canTranslateVisibleHostText, let point = inlineVisibleOffer else { return }
-        if settings.needsThirdPartyAIConsent {
-            requestThirdPartyConsent(for: settings.selectedProvider) { [weak self] in
+        let resolvedEngine = effectiveSendEngine
+        if resolvedEngine.needsThirdPartyAIConsent(hasAcceptedConsent: settings.hasAcceptedThirdPartyAIConsent) {
+            requestThirdPartyConsent(for: resolvedEngine.effectiveProvider) { [weak self] in
                 self?.translateVisibleHostText()
             }
             return

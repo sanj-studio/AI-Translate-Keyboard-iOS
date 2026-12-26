@@ -163,16 +163,57 @@ enum TranslationSurface: String {
     var isKeyboard: Bool { self == .keyboardSend || self == .keyboardReceive }
 }
 
+/// Resolved runtime translation engine after applying missing-key local fallback.
+public struct EffectiveTranslationEngine: Equatable, Sendable {
+    public let selectedProvider: AIProviderID
+    public let effectiveProvider: AIProviderID
+    public let fellBackToLocal: Bool
+
+    public init(selectedProvider: AIProviderID, hasCredential: Bool) {
+        self.selectedProvider = selectedProvider
+        switch selectedProvider {
+        case .appleLocal:
+            self.effectiveProvider = .appleLocal
+            self.fellBackToLocal = false
+        case .gemini, .openAI:
+            if hasCredential {
+                self.effectiveProvider = selectedProvider
+                self.fellBackToLocal = false
+            } else {
+                self.effectiveProvider = .appleLocal
+                self.fellBackToLocal = true
+            }
+        default:
+            self.effectiveProvider = .appleLocal
+            self.fellBackToLocal = true
+        }
+    }
+
+    public var isLocal: Bool { effectiveProvider == .appleLocal }
+
+    public func needsThirdPartyAIConsent(hasAcceptedConsent: Bool) -> Bool {
+        effectiveProvider.requiresThirdPartyAIConsent && !hasAcceptedConsent
+    }
+
+    public var appReceiveFooterText: String {
+        if isLocal {
+            return "使用 Apple 设备端本地翻译，原文不上传第三方云端，不写入聊天框。仅在你点击粘贴时读取剪贴板。"
+        }
+        return "发送原文给 \(effectiveProvider.displayName) 翻译，不写入聊天框。仅在你点击粘贴时读取剪贴板。"
+    }
+
+    public var keyboardReceiveFooterText: String {
+        if isLocal {
+            return "使用 Apple 设备端本地翻译，原文不上传第三方云端"
+        }
+        return "发送原文给 \(effectiveProvider.displayName) 翻译，不写入聊天框"
+    }
+}
+
 @MainActor enum SelectedTranslationEngine {
     static func resolveProvider(selected: AIProviderID, hasCredential: Bool) -> (provider: AIProviderID, fellBackToLocal: Bool) {
-        switch selected {
-        case .appleLocal:
-            return (.appleLocal, false)
-        case .gemini, .openAI:
-            return hasCredential ? (selected, false) : (.appleLocal, true)
-        default:
-            return (.appleLocal, true)
-        }
+        let resolved = EffectiveTranslationEngine(selectedProvider: selected, hasCredential: hasCredential)
+        return (resolved.effectiveProvider, resolved.fellBackToLocal)
     }
 
     private static func localSurface(for surface: TranslationSurface) -> AppleTranslationDiagnostic.Surface {

@@ -111,6 +111,8 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
     public var receiveTarget: TranslationLanguage = .chinese
     public var receiveTone: TranslationTone = .natural
     public var pasteOnEnteringReceiveMode = false
+    public var showToolbarPasteButton = true
+    public var showEmojiButton = true
     public var recentTargetCodes: [String] = [TranslationLanguage.thai.code]
     public var favoriteTargetCodes: [String] = [TranslationLanguage.thai.code, TranslationLanguage.english.code, TranslationLanguage.japanese.code]
     public init() {}
@@ -119,6 +121,7 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
         case savedProvider = "selectedProvider"
         case appleLocalSelected
         case providerConfigurations, fastMode, receiveSource, receiveTarget, receiveTone, pasteOnEnteringReceiveMode
+        case showToolbarPasteButton, showEmojiButton
     }
     private enum RetiredProviderKeys: String, CodingKey {
         case groqSelection, hydrogenSelected
@@ -150,6 +153,8 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
         receiveTarget = try values.decodeIfPresent(TranslationLanguage.self, forKey: .receiveTarget) ?? .chinese
         receiveTone = try values.decodeIfPresent(TranslationTone.self, forKey: .receiveTone) ?? .natural
         pasteOnEnteringReceiveMode = try values.decodeIfPresent(Bool.self, forKey: .pasteOnEnteringReceiveMode) ?? false
+        showToolbarPasteButton = try values.decodeIfPresent(Bool.self, forKey: .showToolbarPasteButton) ?? true
+        showEmojiButton = try values.decodeIfPresent(Bool.self, forKey: .showEmojiButton) ?? true
         recentTargetCodes = try values.decodeIfPresent([String].self, forKey: .recentTargetCodes) ?? [target.code]
         favoriteTargetCodes = try values.decodeIfPresent([String].self, forKey: .favoriteTargetCodes)
             ?? [TranslationLanguage.thai.code, TranslationLanguage.english.code, TranslationLanguage.japanese.code]
