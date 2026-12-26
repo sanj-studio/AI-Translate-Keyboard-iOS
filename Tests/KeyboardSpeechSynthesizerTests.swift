@@ -208,7 +208,6 @@ import UIKit
         let store = try KeyboardDraftStore(directory: dir)
         var settings = TranslationSettings()
         settings.selectedProvider = .gemini
-        settings.hasAcceptedThirdPartyAIConsent = true
         settings.target = target
         let backend = MockSpeechBackend()
         let speech = KeyboardSpeechSynthesizer(backend: backend)

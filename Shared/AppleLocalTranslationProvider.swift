@@ -191,10 +191,6 @@ public struct EffectiveTranslationEngine: Equatable, Sendable {
 
     public var isLocal: Bool { effectiveProvider == .appleLocal }
 
-    public func needsThirdPartyAIConsent(hasAcceptedConsent: Bool) -> Bool {
-        effectiveProvider.requiresThirdPartyAIConsent && !hasAcceptedConsent
-    }
-
     public var appReceiveFooterText: String {
         if isLocal {
             return "使用 Apple 设备端本地翻译，原文不上传第三方云端，不写入聊天框。仅在你点击粘贴时读取剪贴板。"
@@ -245,9 +241,6 @@ public struct EffectiveTranslationEngine: Equatable, Sendable {
                     providerLabel: "Apple 本地翻译（未配置 \(provider.displayName) Key，已自动使用本地翻译）",
                     allowFallbackFromMissingKey: true
                 )
-            }
-            guard request.settings.hasAcceptedThirdPartyAIConsent else {
-                throw TranslationFailure.unavailable("请先同意第三方 AI 数据传输提示后再发送；原文保留。")
             }
             if provider == .gemini { trace.recordGeminiSurface(surface) }
             let actualModel = APITranslationProvider.effectiveModel(for: request)

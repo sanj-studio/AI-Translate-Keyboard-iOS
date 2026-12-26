@@ -15,7 +15,6 @@ import Testing
         var access = true
         init() {
             settings.keyboardDirectTranslation = true
-            settings.hasAcceptedThirdPartyAIConsent = true
         }
         func receiver(_ gate: Gate) -> RecentReplyCoordinator {
             .init(settings: { self.settings }, fullAccess: { self.access }, now: { self.now },

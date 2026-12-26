@@ -19,13 +19,6 @@ public enum AIProviderID: String, Codable, CaseIterable, Hashable, Sendable, Ide
         case .groq20B: "Groq GPT-OSS 20B"
         }
     }
-
-    /// Remote third-party AI engines send user-submitted text to an external provider
-    /// and require explicit privacy disclosure consent before the first request.
-    public var requiresThirdPartyAIConsent: Bool {
-        self != .appleLocal
-    }
-
 }
 
 /// The old model and keyboard-grant fields stay decodable so settings written by earlier builds can migrate.

@@ -19,7 +19,6 @@ struct SendTranslationView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
     @State private var draft = ""
-    @State private var pendingConsentAction: (() -> Void)?
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -52,11 +51,9 @@ struct SendTranslationView: View {
                         .overlay(RoundedRectangle(cornerRadius: 12).stroke(.quaternary))
                         .accessibilityIdentifier("send.source")
                     Button {
-                        runWithConsentIfNeeded {
-                            let startedAt = DispatchTime.now()
-                            if model.prepare(text: draft) {
-                                model.translatePrepared(startedAt: startedAt)
-                            }
+                        let startedAt = DispatchTime.now()
+                        if model.prepare(text: draft) {
+                            model.translatePrepared(startedAt: startedAt)
                         }
                     } label: {
                         HStack {
@@ -90,13 +87,9 @@ struct SendTranslationView: View {
                                 if pending.request.capture != nil { Text("该请求来自译键键盘。请回到原聊天软件，在键盘中确认使用译文。").font(.footnote) }
                                 HStack {
                                     Button("重新翻译") {
-                                        let source = pending.request.source
-                                        let capture = pending.request.capture
-                                        runWithConsentIfNeeded {
-                                            let startedAt = DispatchTime.now()
-                                            if model.prepare(text: source, capture: capture) {
-                                                model.translatePrepared(startedAt: startedAt)
-                                            }
+                                        let startedAt = DispatchTime.now()
+                                        if model.prepare(text: pending.request.source, capture: pending.request.capture) {
+                                            model.translatePrepared(startedAt: startedAt)
                                         }
                                     }.disabled(model.translationWorking)
                                     Button("取消", role: .cancel) { model.cancel() }
@@ -108,20 +101,6 @@ struct SendTranslationView: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }.padding()
             }.navigationTitle("发送翻译")
-                .alert(ThirdPartyAIConsentNotice.title,
-                       isPresented: Binding(get: { pendingConsentAction != nil }, set: { if !$0 { pendingConsentAction = nil } })) {
-                    Button(ThirdPartyAIConsentNotice.confirmTitle) {
-                        let action = pendingConsentAction
-                        pendingConsentAction = nil
-                        model.acceptThirdPartyAIConsent()
-                        action?()
-                    }
-                    Button(ThirdPartyAIConsentNotice.cancelTitle, role: .cancel) {
-                        pendingConsentAction = nil
-                    }
-                } message: {
-                    Text(ThirdPartyAIConsentNotice.message(for: model.effectiveTranslationEngine.effectiveProvider))
-                }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .background { model.invalidateSendDraft() }
                 }
@@ -132,14 +111,6 @@ struct SendTranslationView: View {
                         try? await Task.sleep(for: .seconds(2))
                     }
                 }
-        }
-    }
-
-    private func runWithConsentIfNeeded(_ action: @escaping () -> Void) {
-        if model.needsThirdPartyAIConsent {
-            pendingConsentAction = action
-        } else {
-            action()
         }
     }
 }
@@ -156,7 +127,6 @@ struct ReceiveTranslationTestView: View {
     @State private var candidates = TranslationCandidateSession()
     @State private var revision = UUID()
     @State private var error: String?
-    @State private var pendingConsent = false
     private var working: Bool { candidates.running }
 
     var body: some View {
@@ -203,12 +173,8 @@ struct ReceiveTranslationTestView: View {
                         .overlay(RoundedRectangle(cornerRadius: 12).stroke(.quaternary))
                         .accessibilityIdentifier("receive.source")
                     Button {
-                        if model.needsThirdPartyAIConsent {
-                            pendingConsent = true
-                        } else {
-                            let startedAt = DispatchTime.now()
-                            startReceive(startedAt: startedAt)
-                        }
+                        let startedAt = DispatchTime.now()
+                        startReceive(startedAt: startedAt)
                     } label: {
                         HStack {
                             Label(working ? "翻译中…" : "翻译", systemImage: "sparkles")
@@ -251,15 +217,6 @@ struct ReceiveTranslationTestView: View {
                 }.padding()
             }
             .navigationTitle("接收翻译")
-            .alert(ThirdPartyAIConsentNotice.title, isPresented: $pendingConsent) {
-                Button(ThirdPartyAIConsentNotice.confirmTitle) {
-                    model.acceptThirdPartyAIConsent()
-                    startReceive(startedAt: .now())
-                }
-                Button(ThirdPartyAIConsentNotice.cancelTitle, role: .cancel) {}
-            } message: {
-                Text(ThirdPartyAIConsentNotice.message(for: model.effectiveTranslationEngine.effectiveProvider))
-            }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .background { candidates.cancel() }
             }
@@ -313,28 +270,8 @@ struct SettingsView: View {
     @State private var showingTimingBreakdown = false
     @State private var geminiKey = ""
     @State private var confirmingGeminiKeyDeletion = false
-    private enum SettingsConsentPrompt {
-        case saveKey(provider: AIProviderID, key: String)
-        case testOpenAIConnection
-
-        var provider: AIProviderID {
-            switch self {
-            case .saveKey(let provider, _): provider
-            case .testOpenAIConnection: .openAI
-            }
-        }
-
-        var confirmTitle: String {
-            switch self {
-            case .saveKey: ThirdPartyAIConsentNotice.saveConfirmTitle
-            case .testOpenAIConnection: ThirdPartyAIConsentNotice.confirmTitle
-            }
-        }
-    }
-
     @State private var openAIKey = ""
     @State private var confirmingOpenAIKeyDeletion = false
-    @State private var pendingConsentPrompt: SettingsConsentPrompt?
     private var languageOptions: [TranslationLanguage] {
         var result = TranslationLanguage.available
         for language in [model.settings.source, model.settings.target, model.settings.receiveSource, model.settings.receiveTarget] where language != .automatic && !result.contains(language) {
@@ -434,7 +371,6 @@ struct SettingsView: View {
                     .onChange(of: model.settings.selectedProvider) { _, _ in
                         geminiKey = ""
                         openAIKey = ""
-                        pendingConsentPrompt = nil
                     }
                     NavigationLink("本地语言管理") {
                         if #available(iOS 18.0, *) {
@@ -461,12 +397,8 @@ struct SettingsView: View {
                             .accessibilityIdentifier("settings.geminiKey")
                         Button("保存 API Key") {
                             let key = geminiKey
-                            if model.shouldPromptThirdPartyAIConsentBeforeSavingKey(key, for: .gemini) {
-                                pendingConsentPrompt = .saveKey(provider: .gemini, key: key)
-                            } else {
-                                geminiKey = ""
-                                model.saveGeminiKey(key)
-                            }
+                            geminiKey = ""
+                            model.saveGeminiKey(key)
                         }
                         .disabled(geminiKey.isEmpty)
                         .accessibilityIdentifier("settings.saveGeminiKey")
@@ -493,22 +425,14 @@ struct SettingsView: View {
                             .accessibilityIdentifier("settings.openAIKey")
                         Button("保存 API Key") {
                             let key = openAIKey
-                            if model.shouldPromptThirdPartyAIConsentBeforeSavingKey(key, for: .openAI) {
-                                pendingConsentPrompt = .saveKey(provider: .openAI, key: key)
-                            } else {
-                                openAIKey = ""
-                                model.saveOpenAIKey(key)
-                            }
+                            openAIKey = ""
+                            model.saveOpenAIKey(key)
                         }
                         .disabled(model.openAIBusy || openAIKey.isEmpty)
                         .accessibilityIdentifier("settings.saveOpenAIKey")
                         cloudModelRows(.openAI, configured: model.openAIKeyConfigured)
                         Button {
-                            if model.needsThirdPartyAIConsent(for: .openAI) {
-                                pendingConsentPrompt = .testOpenAIConnection
-                            } else {
-                                Task { await model.testOpenAIConnection() }
-                            }
+                            Task { await model.testOpenAIConnection() }
                         } label: {
                             HStack {
                                 Text("测试连接")
@@ -650,39 +574,6 @@ struct SettingsView: View {
                     catch { return }
                 }
             }
-            .alert(
-                ThirdPartyAIConsentNotice.title,
-                isPresented: Binding(
-                    get: { pendingConsentPrompt != nil },
-                    set: { if !$0 { pendingConsentPrompt = nil } }
-                ),
-                presenting: pendingConsentPrompt
-            ) { prompt in
-                Button(prompt.confirmTitle) {
-                    pendingConsentPrompt = nil
-                    switch prompt {
-                    case .saveKey(let provider, let key):
-                        switch provider {
-                        case .gemini:
-                            geminiKey = ""
-                            model.saveGeminiKey(key, acceptingThirdPartyAIConsent: true)
-                        case .openAI:
-                            openAIKey = ""
-                            model.saveOpenAIKey(key, acceptingThirdPartyAIConsent: true)
-                        default:
-                            break
-                        }
-                    case .testOpenAIConnection:
-                        model.acceptThirdPartyAIConsent()
-                        Task { await model.testOpenAIConnection() }
-                    }
-                }
-                Button(ThirdPartyAIConsentNotice.cancelTitle, role: .cancel) {
-                    pendingConsentPrompt = nil
-                }
-            } message: { prompt in
-                Text(ThirdPartyAIConsentNotice.message(for: prompt.provider))
-            }
             .confirmationDialog("清除候选学习记录？", isPresented: $confirmingLearningClear, titleVisibility: .visible) {
                 Button("清除学习记录", role: .destructive) {
                     do { try PinyinSelectionCounts.shared().clear() }
@@ -708,7 +599,7 @@ struct SettingsView: View {
                 }
                 Button("取消", role: .cancel) {}
             }
-                .onDisappear { openAIKey = ""; geminiKey = ""; pendingConsentPrompt = nil }
+                .onDisappear { openAIKey = ""; geminiKey = "" }
         }
     }
 }

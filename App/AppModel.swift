@@ -135,9 +135,6 @@ import Observation
             if edited.target != previous.target { try value.chooseTarget(edited.target) }
             if edited.tone != previous.tone { value.tone = edited.tone }
             if edited.keyboardDirectTranslation != previous.keyboardDirectTranslation { value.keyboardDirectTranslation = edited.keyboardDirectTranslation }
-            if edited.hasAcceptedThirdPartyAIConsent != previous.hasAcceptedThirdPartyAIConsent {
-                value.hasAcceptedThirdPartyAIConsent = edited.hasAcceptedThirdPartyAIConsent
-            }
             if edited.selectedProvider != previous.selectedProvider { value.selectedProvider = edited.selectedProvider }
             if edited.fastMode != previous.fastMode { value.fastMode = edited.fastMode }
             if edited.receiveSource != previous.receiveSource { value.receiveSource = edited.receiveSource }
@@ -184,28 +181,6 @@ import Observation
             hasCredential: selectedProviderHasCredential
         )
     }
-    var needsThirdPartyAIConsent: Bool {
-        effectiveTranslationEngine.needsThirdPartyAIConsent(
-            hasAcceptedConsent: settings.hasAcceptedThirdPartyAIConsent
-        )
-    }
-    func needsThirdPartyAIConsent(for provider: AIProviderID) -> Bool {
-        EffectiveTranslationEngine(
-            selectedProvider: provider,
-            hasCredential: hasCredential(for: provider)
-        ).needsThirdPartyAIConsent(hasAcceptedConsent: settings.hasAcceptedThirdPartyAIConsent)
-    }
-    func needsThirdPartyAIConsentBeforeSavingKey(for provider: AIProviderID) -> Bool {
-        ThirdPartyAIConsentNotice.needsConsentBeforeSavingKey(
-            for: provider,
-            hasAcceptedConsent: settings.hasAcceptedThirdPartyAIConsent
-        )
-    }
-    func shouldPromptThirdPartyAIConsentBeforeSavingKey(_ key: String, for provider: AIProviderID) -> Bool {
-        guard needsThirdPartyAIConsentBeforeSavingKey(for: provider) else { return false }
-        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (try? APITranslationProvider.validateCredential(trimmed)) != nil
-    }
     var selectedCloudProviderMissingKey: Bool {
         switch settings.selectedProvider {
         case .gemini: !geminiKeyConfigured
@@ -219,10 +194,6 @@ import Observation
         case .openAI: openAIKeyConfigured
         default: false
         }
-    }
-    func acceptThirdPartyAIConsent() {
-        settings.hasAcceptedThirdPartyAIConsent = true
-        saveSettings()
     }
     func prepare(text: String, capture: TextSnapshot? = nil) -> Bool {
         do {
@@ -306,22 +277,11 @@ import Observation
     }
 
     @discardableResult
-    func saveGeminiKey(_ key: String, acceptingThirdPartyAIConsent: Bool = false) -> Bool {
+    func saveGeminiKey(_ key: String) -> Bool {
         stopTranslation()
         geminiKeyError = nil
-        let hadKey = geminiKeyConfigured
-        let previousConsent = settings.hasAcceptedThirdPartyAIConsent
         do {
             try saveCredentialImpl(key.trimmingCharacters(in: .whitespacesAndNewlines), .gemini, true)
-            if acceptingThirdPartyAIConsent, !settings.hasAcceptedThirdPartyAIConsent {
-                settings.hasAcceptedThirdPartyAIConsent = true
-                do { try persistSettings() }
-                catch {
-                    settings.hasAcceptedThirdPartyAIConsent = previousConsent
-                    if !hadKey { try? removeCredentialImpl(.gemini) }
-                    throw error
-                }
-            }
             refreshGeminiKeyStatus()
             return true
         } catch {
@@ -344,25 +304,20 @@ import Observation
     }
 
     @discardableResult
-    func saveOpenAIKey(_ key: String, acceptingThirdPartyAIConsent: Bool = false) -> Bool {
+    func saveOpenAIKey(_ key: String) -> Bool {
         guard !openAIBusy else { return false }
         stopTranslation()
         var configuration = settings.providerConfigurations[AIProviderID.openAI.rawValue]
             ?? .init(modelID: APITranslationProvider.defaultOpenAIModelID)
         configuration.allowKeyboard = true
         let previousConfiguration = settings.providerConfigurations[AIProviderID.openAI.rawValue]
-        let previousConsent = settings.hasAcceptedThirdPartyAIConsent
         let hadKey = openAIKeyConfigured
         do {
             try saveCredentialImpl(key.trimmingCharacters(in: .whitespacesAndNewlines), .openAI, true)
             settings.providerConfigurations[AIProviderID.openAI.rawValue] = configuration
-            if acceptingThirdPartyAIConsent {
-                settings.hasAcceptedThirdPartyAIConsent = true
-            }
             do { try persistSettings() }
             catch {
                 settings.providerConfigurations[AIProviderID.openAI.rawValue] = previousConfiguration
-                settings.hasAcceptedThirdPartyAIConsent = previousConsent
                 if !hadKey { try? removeCredentialImpl(.openAI) }
                 throw error
             }

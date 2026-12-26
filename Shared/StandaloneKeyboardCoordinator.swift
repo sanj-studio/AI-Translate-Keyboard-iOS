@@ -71,12 +71,6 @@ enum KeyboardReturnAction: Equatable {
         false
         #endif
     }
-    struct PendingThirdPartyConsent: Equatable {
-        let id = UUID()
-        let provider: AIProviderID
-    }
-    private(set) var pendingThirdPartyConsent: PendingThirdPartyConsent?
-    @ObservationIgnored private var pendingThirdPartyConsentResume: (@MainActor () -> Void)?
 
     private(set) var inlineSendNotice: String?
     private(set) var retainedInlineTranslation: RetainedInlineTranslation?
@@ -255,7 +249,6 @@ enum KeyboardReturnAction: Equatable {
     @ObservationIgnored private let pasteboardChangeCount: () -> Int?
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let readSendSettings: () throws -> TranslationSettings
-    @ObservationIgnored private let persistThirdPartyConsent: () throws -> Void
     @ObservationIgnored private let hasKeyboardCredential: (AIProviderID) -> Bool
     @ObservationIgnored private let inlineTranslator: (@MainActor (TranslationRequest) async throws -> TranslationResult)?
     private struct ToolbarPaste {
@@ -300,9 +293,6 @@ enum KeyboardReturnAction: Equatable {
          recordLifecycleEvent: @escaping (KeyboardLifecycleEvent) -> Void = KeyboardLifecycleDiagnostics.record,
          now: @escaping () -> Date = { Date() },
          readSendSettings: @escaping () throws -> TranslationSettings = { try SharedStore.live().settings() },
-         persistThirdPartyConsent: @escaping () throws -> Void = {
-             _ = try SharedStore.live().updateSettings { $0.hasAcceptedThirdPartyAIConsent = true }
-         },
          hasKeyboardCredential: ((AIProviderID) -> Bool)? = nil,
          inlineTranslator: (@MainActor (TranslationRequest) async throws -> TranslationResult)? = nil,
          speech: KeyboardSpeechSynthesizer? = nil) {
@@ -314,7 +304,6 @@ enum KeyboardReturnAction: Equatable {
         self.recordLifecycleEvent = recordLifecycleEvent
         self.now = now
         self.readSendSettings = readSendSettings
-        self.persistThirdPartyConsent = persistThirdPartyConsent
         if let hasKeyboardCredential {
             self.hasKeyboardCredential = hasKeyboardCredential
         } else if inlineTranslator != nil {
@@ -358,12 +347,6 @@ enum KeyboardReturnAction: Equatable {
             previewStore = try? KeyboardPreviewStore(directory: local.directory)
         }
         self.recent.onEvent = { [weak self] event in self?.recentChanged(event) }
-        self.recent.onRequireThirdPartyConsent = { [weak self] provider, resume in
-            self?.requestThirdPartyConsent(for: provider, resume: resume)
-        }
-        self.quickReceive.onRequireThirdPartyConsent = { [weak self] provider, resume in
-            self?.requestThirdPartyConsent(for: provider, resume: resume)
-        }
         self.recent.scopeIsCurrent = { [weak self] in
             guard let self, let id = self.currentDocumentID else { return false }
             return self.recentMode && id == self.lifecycle.activeDocumentID
@@ -444,8 +427,6 @@ enum KeyboardReturnAction: Equatable {
     }
 
     func closeQuickReceive() {
-        pendingThirdPartyConsent = nil
-        pendingThirdPartyConsentResume = nil
         quickReceivePresented = false
         speech.stopSpeakingIfMatching { $0.isReceive }
         quickReceive.resetForSessionChange()
@@ -2497,8 +2478,6 @@ enum KeyboardReturnAction: Equatable {
         updateCandidates()
     }
     func deactivate() {
-        pendingThirdPartyConsent = nil
-        pendingThirdPartyConsentResume = nil
         pinyinReadbackToken = nil
         toolbarPasteActive = false
         if let paste = pendingToolbarPaste { finishToolbarPaste(paste.id, .inactive) }
@@ -2715,13 +2694,6 @@ enum KeyboardReturnAction: Equatable {
             if state == .hostEditing { reportInlineSend(message) } else { notice = message }
             return
         }
-        let resolvedEngine = effectiveSendEngine
-        if resolvedEngine.needsThirdPartyAIConsent(hasAcceptedConsent: settings.hasAcceptedThirdPartyAIConsent) {
-            requestThirdPartyConsent(for: resolvedEngine.effectiveProvider) { [weak self] in
-                self?.translate()
-            }
-            return
-        }
         if state == .hostEditing {
             if retryRetainedInlineTranslation() { return }
             translateInline(startedAt: clickedAt)
@@ -2857,45 +2829,8 @@ enum KeyboardReturnAction: Equatable {
         )
     }
 
-    func requestThirdPartyConsent(for provider: AIProviderID, resume: @escaping @MainActor () -> Void) {
-        pendingThirdPartyConsent = .init(provider: provider)
-        pendingThirdPartyConsentResume = resume
-    }
-
-    func acceptThirdPartyAIConsent() {
-        let resume = pendingThirdPartyConsentResume
-        pendingThirdPartyConsent = nil
-        pendingThirdPartyConsentResume = nil
-        settings.hasAcceptedThirdPartyAIConsent = true
-        try? persistThirdPartyConsent()
-        try? local?.saveSettings(settings)
-        resume?()
-    }
-
-    func declineThirdPartyAIConsent() {
-        pendingThirdPartyConsent = nil
-        pendingThirdPartyConsentResume = nil
-        let message = "已取消发送，原文保留。"
-        if quickReceivePresented {
-            quickReceive.notice = message
-        } else if recentMode {
-            recent.notice = message
-        } else if state == .hostEditing {
-            reportInlineSend(message)
-        } else {
-            notice = message
-        }
-    }
-
     func translateVisibleHostText() {
         guard canTranslateVisibleHostText, let point = inlineVisibleOffer else { return }
-        let resolvedEngine = effectiveSendEngine
-        if resolvedEngine.needsThirdPartyAIConsent(hasAcceptedConsent: settings.hasAcceptedThirdPartyAIConsent) {
-            requestThirdPartyConsent(for: resolvedEngine.effectiveProvider) { [weak self] in
-                self?.translateVisibleHostText()
-            }
-            return
-        }
         inlineVisibleOffer = nil
         let startedAt = DispatchTime.now()
         do {

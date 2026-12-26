@@ -159,7 +159,7 @@
       <ul>
         <li><strong>Apple 本地翻译（默认）：</strong>新安装默认使用 Apple 系统设备端翻译框架，待翻译文本在你的 iPhone 本地处理，不会发送至外部第三方服务器。</li>
         <li><strong>可选第三方 AI 引擎（Google Gemini / OpenAI）：</strong>你可以选择在设置中心填入你自己的 API Key（BYOK 模式）。你的 API Key 仅通过 iOS 钥匙串（Keychain，<code>ThisDeviceOnly</code>）加密保存在本机，绝不上传至开发者服务器。</li>
-        <li><strong>首次明示同意：</strong>在首次保存第三方 AI 服务商 API Key 或首次使用远程第三方 AI 引擎进行翻译/精译前，译键会明确提示你“文本将直接发送至所选第三方 AI 服务商处理，本应用不在开发者服务器留存记录”，仅在你点击同意后才保存凭据或发送你主动提交的文本。如需停用远程 AI，你可随时在「设置中心」切换回 Apple 本地翻译或删除本机 API Key。</li>
+        <li><strong>用户自主直连：</strong>仅在你自行选择第三方 AI 引擎、配置个人 API Key 并主动点击翻译或精译时，文本才会由你的设备直接发送至对应服务商处理，本应用不在开发者服务器留存记录。如需停用远程 AI，你可随时在「设置中心」切换回 Apple 本地翻译或删除本机 API Key。</li>
         <li><strong>第三方服务商隐私政策：</strong>当你使用自选的第三方 AI 引擎时，所提交文本将由你的设备直接发送至对应服务商并受其隐私政策约束：
           <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener">Google Gemini API 条款与隐私</a>、
           <a href="https://openai.com/policies/privacy-policy" target="_blank" rel="noopener">OpenAI 隐私政策</a>。
@@ -198,7 +198,7 @@
       <ul>
         <li><strong>Apple On-Device Translation (Default):</strong> Fresh installations default to Apple's on-device translation framework, keeping text processing locally on your iPhone without contacting external third-party servers.</li>
         <li><strong>Optional Third-Party AI Providers (Google Gemini / OpenAI):</strong> You may optionally bring your own API Key (BYOK) in Settings. Your API Key is encrypted locally in the iOS Keychain (<code>ThisDeviceOnly</code>) and is never transmitted to any developer server.</li>
-        <li><strong>Explicit First-Use Consent:</strong> Before saving your first third-party AI API Key or sending your first remote translation/refinement request, TransKey clearly notifies you that the text you submit will be sent directly to the selected third-party AI provider and is not retained on developer servers. Nothing is saved or sent until you tap to agree. You can stop using remote AI anytime by switching back to Apple On-Device Translation or deleting your local API Key in Settings.</li>
+        <li><strong>User-Initiated Direct Connection:</strong> Text is sent directly from your device to a third-party AI provider only when you select that provider, configure your own API Key, and explicitly trigger translation or refinement; nothing is retained on developer servers. You can stop using remote AI anytime by switching back to Apple On-Device Translation or deleting your local API Key in Settings.</li>
         <li><strong>Third-Party Policies:</strong> When you opt into a third-party AI engine, submitted text is sent directly from your device to that provider under their privacy policy:
           <a href="https://ai.google.dev/gemini-api/terms" target="_blank" rel="noopener">Google Gemini API Terms &amp; Privacy</a> and
           <a href="https://openai.com/policies/privacy-policy" target="_blank" rel="noopener">OpenAI Privacy Policy</a>.

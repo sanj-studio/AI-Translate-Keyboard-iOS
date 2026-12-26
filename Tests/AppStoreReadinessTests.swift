@@ -12,27 +12,26 @@ struct AppStoreReadinessTests {
         #expect(SharedStore.groupID == "group.com.sanj.transkey")
     }
 
-    @Test func cleanInstallDefaultsToAppleLocalAndUnacceptedThirdPartyConsent() throws {
+    @Test func cleanInstallDefaultsToAppleLocal() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("transkey-clean-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = try SharedStore(directory: dir, migratesRetiredProvider: true)
         let fresh = try store.settings()
         #expect(fresh.selectedProvider == .appleLocal)
         #expect(fresh.allowsSelectedProviderOnKeyboard)
-        #expect(!fresh.hasAcceptedThirdPartyAIConsent)
-        #expect(!fresh.needsThirdPartyAIConsent)
         #expect(fresh.showToolbarPasteButton)
         #expect(fresh.showEmojiButton)
     }
 
     @Test func legacySettingsJSONDefaultsToolbarButtonsToVisibleAndRoundTripsToggles() throws {
-        // Legacy settings.json without showToolbarPasteButton / showEmojiButton must default both to true.
+        // Legacy settings.json (including retired consent field and missing UI toggle fields)
+        // must decode cleanly and default both toolbar buttons to true.
         let legacyJSON = Data(#"{"selectedProvider":"gemini","target":{"code":"ja","name":"日语"},"hasAcceptedThirdPartyAIConsent":true}"#.utf8)
         let decoded = try JSONDecoder().decode(TranslationSettings.self, from: legacyJSON)
         #expect(decoded.showToolbarPasteButton)
         #expect(decoded.showEmojiButton)
         #expect(decoded.target == .japanese)
-        #expect(decoded.hasAcceptedThirdPartyAIConsent)
+        #expect(decoded.selectedProvider == .gemini)
 
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("transkey-kb-ui-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -50,7 +49,7 @@ struct AppStoreReadinessTests {
         #expect(!hideBoth.showToolbarPasteButton && !hideBoth.showEmojiButton)
         let reloaded2 = try SharedStore(directory: dir, migratesRetiredProvider: true).settings()
         #expect(!reloaded2.showToolbarPasteButton && !reloaded2.showEmojiButton)
-        #expect(reloaded2.target == .japanese && reloaded2.hasAcceptedThirdPartyAIConsent)
+        #expect(reloaded2.target == .japanese)
 
         let restorePasteOnly = try store.updateSettings { $0.showToolbarPasteButton = true }
         #expect(restorePasteOnly.showToolbarPasteButton && !restorePasteOnly.showEmojiButton)
@@ -58,31 +57,27 @@ struct AppStoreReadinessTests {
         #expect(reloaded3.showToolbarPasteButton && !reloaded3.showEmojiButton)
     }
 
-    @Test func effectiveEngineDynamicReceiveFooterAndConsentConsistency() {
+    @Test func effectiveEngineDynamicReceiveFooterConsistency() {
         let apple = EffectiveTranslationEngine(selectedProvider: .appleLocal, hasCredential: false)
         #expect(apple.isLocal && !apple.fellBackToLocal)
-        #expect(!apple.needsThirdPartyAIConsent(hasAcceptedConsent: false))
         #expect(apple.appReceiveFooterText.contains("Apple"))
         #expect(apple.appReceiveFooterText.contains("不上传第三方云端"))
         #expect(apple.keyboardReceiveFooterText.contains("Apple"))
         #expect(apple.keyboardReceiveFooterText.contains("不上传第三方云端"))
 
-        // Cloud provider without key falls back to Apple local: no third-party consent, local footer.
+        // Cloud provider without key falls back to Apple local with local footer.
         for cloud in [AIProviderID.gemini, .openAI] {
             let fallback = EffectiveTranslationEngine(selectedProvider: cloud, hasCredential: false)
             #expect(fallback.isLocal && fallback.fellBackToLocal)
-            #expect(!fallback.needsThirdPartyAIConsent(hasAcceptedConsent: false))
             #expect(fallback.appReceiveFooterText.contains("Apple"))
             #expect(!fallback.appReceiveFooterText.contains(cloud.displayName))
             #expect(fallback.keyboardReceiveFooterText.contains("Apple"))
             #expect(!fallback.keyboardReceiveFooterText.contains(cloud.displayName))
 
-            // Cloud provider WITH key uses remote provider: requires consent until accepted, dynamic provider name in footer.
+            // Cloud provider WITH key uses remote provider with dynamic provider name in footer.
             let active = EffectiveTranslationEngine(selectedProvider: cloud, hasCredential: true)
             #expect(!active.isLocal && !active.fellBackToLocal)
             #expect(active.effectiveProvider == cloud)
-            #expect(active.needsThirdPartyAIConsent(hasAcceptedConsent: false))
-            #expect(!active.needsThirdPartyAIConsent(hasAcceptedConsent: true))
             #expect(active.appReceiveFooterText.contains(cloud.displayName))
             #expect(active.appReceiveFooterText.contains("不写入聊天框"))
             #expect(active.keyboardReceiveFooterText.contains(cloud.displayName))
@@ -90,20 +85,18 @@ struct AppStoreReadinessTests {
         }
     }
 
-    @Test @MainActor func receiveCoordinatorSkipsConsentAndShowsLocalFooterWhenKeyMissing() async throws {
+    @Test @MainActor func receiveCoordinatorTranslatesAndRefinesImmediatelyWithoutConsentGate() async throws {
         @MainActor final class Spy {
             var settings = TranslationSettings()
             var hasKey = false
-            var promptedProvider: AIProviderID?
-            var sentCount = 0
+            var sentRequests: [TranslationRequest] = []
             func record(_ request: TranslationRequest) throws -> TranslationResult {
-                sentCount += 1
+                sentRequests.append(request)
                 return try TranslationResult(requestID: request.id, text: "你好", provider: "TEST_FIXTURE")
             }
         }
         let spy = Spy()
         spy.settings.selectedProvider = .gemini
-        spy.settings.hasAcceptedThirdPartyAIConsent = false
 
         let receiver = RecentReplyCoordinator(
             settings: { spy.settings },
@@ -112,9 +105,6 @@ struct AppStoreReadinessTests {
             hasCredential: { _ in spy.hasKey },
             translate: { request in try await spy.record(request) }
         )
-        receiver.onRequireThirdPartyConsent = { provider, _ in
-            spy.promptedProvider = provider
-        }
         receiver.activate()
         #expect(receiver.effectiveEngine.isLocal)
         #expect(receiver.effectiveEngine.fellBackToLocal)
@@ -123,11 +113,10 @@ struct AppStoreReadinessTests {
         let token = try #require(receiver.beginPaste())
         receiver.acceptPaste(text: "Hello", token: token)
         receiver.translate()
-        for _ in 0..<1_000 where spy.sentCount == 0 { await Task.yield() }
-        #expect(spy.promptedProvider == nil)
-        #expect(spy.sentCount == 1)
+        for _ in 0..<1_000 where spy.sentRequests.count < 1 { await Task.yield() }
+        #expect(spy.sentRequests.count == 1)
 
-        // Once key becomes available, effective engine switches to Gemini and consent is enforced.
+        // Once key becomes available, effective engine switches to Gemini and translates directly.
         spy.hasKey = true
         receiver.reload()
         #expect(receiver.effectiveEngine.effectiveProvider == .gemini)
@@ -135,42 +124,15 @@ struct AppStoreReadinessTests {
         let token2 = try #require(receiver.beginPaste())
         receiver.acceptPaste(text: "World", token: token2)
         receiver.translate()
-        #expect(spy.promptedProvider == .gemini)
-        #expect(spy.sentCount == 1)
-    }
+        for _ in 0..<1_000 where spy.sentRequests.count < 2 || receiver.translatedText.isEmpty { await Task.yield() }
+        #expect(spy.sentRequests.count == 2)
+        #expect(receiver.translatedText == "你好")
 
-    @Test func thirdPartyConsentStateRoundTripsAndGatesRemoteProvidersOnly() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("transkey-consent-" + UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let store = try SharedStore(directory: dir, migratesRetiredProvider: true)
-
-        var settings = try store.settings()
-        #expect(!AIProviderID.appleLocal.requiresThirdPartyAIConsent)
-        #expect(AIProviderID.gemini.requiresThirdPartyAIConsent)
-        #expect(AIProviderID.openAI.requiresThirdPartyAIConsent)
-
-        settings.selectedProvider = .gemini
-        #expect(settings.needsThirdPartyAIConsent)
-        settings.selectedProvider = .openAI
-        #expect(settings.needsThirdPartyAIConsent)
-
-        let updated = try store.updateSettings {
-            $0.selectedProvider = .gemini
-            $0.hasAcceptedThirdPartyAIConsent = true
-        }
-        #expect(updated.hasAcceptedThirdPartyAIConsent)
-        #expect(!updated.needsThirdPartyAIConsent)
-
-        let reloaded = try store.settings()
-        #expect(reloaded.hasAcceptedThirdPartyAIConsent)
-        #expect(!reloaded.needsThirdPartyAIConsent)
-
-        // Legacy settings JSON without the new field decodes with consent = false.
-        let legacyJSON = Data(#"{"selectedProvider":"gemini","target":{"code":"en","name":"英语"}}"#.utf8)
-        let decodedLegacy = try JSONDecoder().decode(TranslationSettings.self, from: legacyJSON)
-        #expect(decodedLegacy.selectedProvider == .gemini)
-        #expect(!decodedLegacy.hasAcceptedThirdPartyAIConsent)
-        #expect(decodedLegacy.needsThirdPartyAIConsent)
+        // Gemini refinement also executes directly without any consent prompt.
+        receiver.refineWithGemini()
+        for _ in 0..<1_000 where spy.sentRequests.count < 3 { await Task.yield() }
+        #expect(spy.sentRequests.count == 3)
+        #expect(spy.sentRequests.last?.modelOverride == RecentReplyCoordinator.refineModelID)
     }
 
     @Test @MainActor func noKeyFallbackResolvesToAppleLocalWithoutBlocking() {
@@ -190,59 +152,6 @@ struct AppStoreReadinessTests {
         #expect(openAIWithKey.provider == .openAI && !openAIWithKey.fellBackToLocal)
     }
 
-    @Test @MainActor func receiveCoordinatorBlocksRemoteTranslateAndRefineUntilConsentAccepted() async throws {
-        @MainActor final class Spy {
-            var settings = TranslationSettings()
-            var sentRequests: [TranslationRequest] = []
-            var promptedProvider: AIProviderID?
-            var resumeAction: (@MainActor () -> Void)?
-            func record(_ request: TranslationRequest) throws -> TranslationResult {
-                sentRequests.append(request)
-                return try TranslationResult(requestID: request.id, text: "你好", provider: "TEST_FIXTURE")
-            }
-        }
-        let spy = Spy()
-        spy.settings.selectedProvider = .gemini
-        spy.settings.hasAcceptedThirdPartyAIConsent = false
-
-        let receiver = RecentReplyCoordinator(
-            settings: { spy.settings },
-            fullAccess: { true },
-            now: { Date() },
-            translate: { request in try await spy.record(request) }
-        )
-        receiver.onRequireThirdPartyConsent = { provider, resume in
-            spy.promptedProvider = provider
-            spy.resumeAction = resume
-        }
-        receiver.activate()
-        let token = try #require(receiver.beginPaste())
-        receiver.acceptPaste(text: "Hello", token: token)
-
-        // First translate attempt must pause for consent and send zero requests.
-        receiver.translate()
-        #expect(spy.promptedProvider == .gemini)
-        #expect(spy.sentRequests.isEmpty)
-        #expect(!receiver.working)
-        #expect(receiver.sourceText == "Hello")
-
-        // After user accepts consent, resuming sends the request cleanly.
-        spy.settings.hasAcceptedThirdPartyAIConsent = true
-        spy.resumeAction?()
-        for _ in 0..<1_000 where receiver.translatedText.isEmpty { await Task.yield() }
-        #expect(spy.sentRequests.count == 1)
-        #expect(receiver.translatedText == "你好")
-
-        // Revoking consent also gates Gemini refinement before sending.
-        spy.settings.hasAcceptedThirdPartyAIConsent = false
-        spy.promptedProvider = nil
-        spy.resumeAction = nil
-        receiver.refineWithGemini()
-        #expect(spy.promptedProvider == .gemini)
-        #expect(spy.sentRequests.count == 1)
-        #expect(!receiver.refining)
-    }
-
     @Test @MainActor func openAIWithLegacyAllowKeyboardFalseStillTranslatesOnKeyboardWhenKeyPresent() async throws {
         @MainActor final class Spy {
             var settings = TranslationSettings()
@@ -254,7 +163,6 @@ struct AppStoreReadinessTests {
         }
         let spy = Spy()
         spy.settings.selectedProvider = .openAI
-        spy.settings.hasAcceptedThirdPartyAIConsent = true
         spy.settings.providerConfigurations[AIProviderID.openAI.rawValue] = .init(modelID: "gpt-6-luna", allowKeyboard: false)
         #expect(spy.settings.allowsSelectedProviderOnKeyboard)
 
@@ -273,23 +181,12 @@ struct AppStoreReadinessTests {
         #expect(spy.sentCount == 1)
         #expect(receiver.translatedText == "你好")
     }
-
-    @Test func firstTimeAPIKeySaveConsentPolicyGatesRemoteProvidersOnce() {
-        #expect(ThirdPartyAIConsentNotice.saveConfirmTitle == "同意并保存")
-        #expect(!ThirdPartyAIConsentNotice.needsConsentBeforeSavingKey(for: .appleLocal, hasAcceptedConsent: false))
-        #expect(!ThirdPartyAIConsentNotice.needsConsentBeforeSavingKey(for: .appleLocal, hasAcceptedConsent: true))
-        for cloud in [AIProviderID.gemini, .openAI] {
-            #expect(ThirdPartyAIConsentNotice.needsConsentBeforeSavingKey(for: cloud, hasAcceptedConsent: false))
-            #expect(!ThirdPartyAIConsentNotice.needsConsentBeforeSavingKey(for: cloud, hasAcceptedConsent: true))
-            #expect(ThirdPartyAIConsentNotice.message(for: cloud).contains(cloud.displayName))
-        }
-    }
 }
 
 #if !SWIFT_PACKAGE && canImport(UIKit)
 import UIKit
 
-@MainActor @Suite(.serialized) struct FirstTimeAPIKeyConsentAppModelTests {
+@MainActor @Suite(.serialized) struct APIKeySaveAppModelTests {
     private final class InMemoryCredentials {
         var stored: [AIProviderID: String] = [:]
         func save(_ key: String, provider: AIProviderID, allowKeyboard: Bool) throws {
@@ -304,8 +201,8 @@ import UIKit
         }
     }
 
-    @Test func firstTimeGeminiKeySaveRequiresConsentOnceThenNeverPromptsAgain() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("app-gemini-consent-" + UUID().uuidString)
+    @Test func geminiKeySaveTakesEffectImmediatelyAndRejectsInvalidKey() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("app-gemini-save-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = try SharedStore(directory: dir, migratesRetiredProvider: true)
         let credentials = InMemoryCredentials()
@@ -318,28 +215,21 @@ import UIKit
         app.settings.selectedProvider = .gemini
         app.saveSettings()
 
-        // Invalid key must not prompt for consent or flip acceptance.
-        #expect(!app.shouldPromptThirdPartyAIConsentBeforeSavingKey("Bearer bad", for: .gemini))
+        // Invalid key fails cleanly without configuring the credential.
         #expect(!app.saveGeminiKey("Bearer bad"))
-        #expect(!app.settings.hasAcceptedThirdPartyAIConsent)
         #expect(!app.geminiKeyConfigured)
+        #expect(app.geminiKeyError != nil)
 
-        // First valid Gemini key save requires one-time consent.
-        #expect(app.shouldPromptThirdPartyAIConsentBeforeSavingKey("AIzaSyValidTestKey12345", for: .gemini))
-        #expect(app.saveGeminiKey("AIzaSyValidTestKey12345", acceptingThirdPartyAIConsent: true))
+        // Valid Gemini key saves immediately and activates remote engine.
+        #expect(app.saveGeminiKey("AIzaSyValidTestKey12345"))
         #expect(app.geminiKeyConfigured)
-        #expect(app.settings.hasAcceptedThirdPartyAIConsent)
-        #expect(try store.settings().hasAcceptedThirdPartyAIConsent)
-        #expect(!app.needsThirdPartyAIConsent)
-
-        // Subsequent saves for Gemini or OpenAI never prompt again.
-        #expect(!app.shouldPromptThirdPartyAIConsentBeforeSavingKey("AIzaSySecondKey67890", for: .gemini))
-        #expect(!app.shouldPromptThirdPartyAIConsentBeforeSavingKey("sk-openai-valid-123456", for: .openAI))
-        #expect(!app.needsThirdPartyAIConsent(for: .openAI))
+        #expect(app.geminiKeyError == nil)
+        #expect(app.effectiveTranslationEngine.effectiveProvider == .gemini)
+        #expect(!app.selectedCloudProviderMissingKey)
     }
 
-    @Test func firstTimeOpenAIKeySaveRequiresConsentOnceAndLegacyMigrationStillGates() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("app-openai-consent-" + UUID().uuidString)
+    @Test func openAIKeySaveTakesEffectImmediatelyAndAllowsKeyboard() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("app-openai-save-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = try SharedStore(directory: dir, migratesRetiredProvider: true)
         let credentials = InMemoryCredentials()
@@ -352,43 +242,15 @@ import UIKit
         app.settings.selectedProvider = .openAI
         app.saveSettings()
 
-        #expect(app.shouldPromptThirdPartyAIConsentBeforeSavingKey("sk-openai-valid-123456", for: .openAI))
-        #expect(app.saveOpenAIKey("sk-openai-valid-123456", acceptingThirdPartyAIConsent: true))
+        #expect(app.saveOpenAIKey("sk-openai-valid-123456"))
         #expect(app.openAIKeyConfigured)
-        #expect(app.settings.hasAcceptedThirdPartyAIConsent)
-        #expect(try store.settings().hasAcceptedThirdPartyAIConsent)
-        #expect(!app.needsThirdPartyAIConsent)
-        #expect(!app.needsThirdPartyAIConsent(for: .openAI))
-        #expect(!app.shouldPromptThirdPartyAIConsentBeforeSavingKey("AIzaSyValidTestKey12345", for: .gemini))
-
-        // Legacy migration: existing key in keychain with hasAcceptedThirdPartyAIConsent == false
-        // still requires one-time consent on remote AI trigger, then remembers permanently.
-        let legacyDir = FileManager.default.temporaryDirectory.appendingPathComponent("app-legacy-consent-" + UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: legacyDir) }
-        let legacyStore = try SharedStore(directory: legacyDir, migratesRetiredProvider: true)
-        try legacyStore.updateSettings {
-            $0.selectedProvider = .openAI
-            $0.hasAcceptedThirdPartyAIConsent = false
-        }
-        let legacyCreds = InMemoryCredentials()
-        legacyCreds.stored[.openAI] = "sk-legacy-12345678"
-        let legacyApp = AppModel(
-            store: legacyStore,
-            saveCredential: legacyCreds.save,
-            removeCredential: legacyCreds.remove,
-            hasCredential: legacyCreds.has
-        )
-        #expect(legacyApp.openAIKeyConfigured)
-        #expect(legacyApp.needsThirdPartyAIConsent)
-        #expect(legacyApp.needsThirdPartyAIConsent(for: .openAI))
-        legacyApp.acceptThirdPartyAIConsent()
-        #expect(!legacyApp.needsThirdPartyAIConsent)
-        #expect(!legacyApp.needsThirdPartyAIConsent(for: .openAI))
-        #expect(try legacyStore.settings().hasAcceptedThirdPartyAIConsent)
+        #expect(app.effectiveTranslationEngine.effectiveProvider == .openAI)
+        #expect(!app.selectedCloudProviderMissingKey)
+        #expect(try store.settings().providerConfigurations[AIProviderID.openAI.rawValue]?.allowKeyboard == true)
     }
 }
 
-@MainActor @Suite(.serialized) struct KeyboardInlineConsentTests {
+@MainActor @Suite(.serialized) struct KeyboardSendImmediateTranslationTests {
     @MainActor private final class HostProxy: NSObject, UITextDocumentProxy {
         var text = "你好"
         var cursor = 2
@@ -422,15 +284,14 @@ import UIKit
         }
     }
 
-    @Test func keyboardSendShowsInlineConsentCardAndResumesOnlyAfterAccept() async throws {
+    @Test func keyboardSendTranslatesImmediatelyWithCloudProviderWithoutConsentCard() async throws {
         try HostProxy.installObjectiveCGetter()
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("kb-consent-" + UUID().uuidString)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("kb-send-direct-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let draftStore = try KeyboardDraftStore(directory: dir)
         let sharedStore = try SharedStore(directory: dir.appendingPathComponent("shared"))
         try sharedStore.updateSettings {
             $0.selectedProvider = .gemini
-            $0.hasAcceptedThirdPartyAIConsent = false
         }
 
         let host = HostProxy()
@@ -440,9 +301,6 @@ import UIKit
             fullAccess: { true },
             localStore: draftStore,
             readSendSettings: { try sharedStore.settings() },
-            persistThirdPartyConsent: {
-                _ = try sharedStore.updateSettings { $0.hasAcceptedThirdPartyAIConsent = true }
-            },
             inlineTranslator: { request in
                 requestCount += 1
                 return try TranslationResult(requestID: request.id, text: "Hello", provider: "TEST_FIXTURE")
@@ -454,30 +312,14 @@ import UIKit
         coordinator.hostChanged()
         coordinator.type("你好")
 
-        // First tap triggers inline consent card without issuing any remote request.
+        // First tap translates immediately with no consent interception.
         coordinator.translate()
-        #expect(coordinator.pendingThirdPartyConsent?.provider == .gemini)
-        #expect(requestCount == 0)
-        #expect(host.text == "你好")
-
-        // Declining dismisses the card and preserves the original text.
-        coordinator.declineThirdPartyAIConsent()
-        #expect(coordinator.pendingThirdPartyConsent == nil)
-        #expect(requestCount == 0)
-        #expect(host.text == "你好")
-        #expect(try !sharedStore.settings().hasAcceptedThirdPartyAIConsent)
-
-        // Accepting persists consent and immediately runs the translation.
-        coordinator.translate()
-        #expect(coordinator.pendingThirdPartyConsent?.provider == .gemini)
-        coordinator.acceptThirdPartyAIConsent()
-        #expect(coordinator.pendingThirdPartyConsent == nil)
-        #expect(try sharedStore.settings().hasAcceptedThirdPartyAIConsent)
+        #expect(coordinator.effectiveSendEngine.effectiveProvider == .gemini)
         for _ in 0..<1_000 where requestCount == 0 { await Task.yield() }
         #expect(requestCount == 1)
     }
 
-    @Test func keyboardSendSkipsInlineConsentWhenCloudProviderFallsBackWithoutKey() async throws {
+    @Test func keyboardSendFallsBackToAppleLocalWhenKeyMissing() async throws {
         try HostProxy.installObjectiveCGetter()
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("kb-fallback-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -485,7 +327,6 @@ import UIKit
         let sharedStore = try SharedStore(directory: dir.appendingPathComponent("shared"))
         try sharedStore.updateSettings {
             $0.selectedProvider = .gemini
-            $0.hasAcceptedThirdPartyAIConsent = false
         }
 
         let host = HostProxy()
@@ -495,9 +336,6 @@ import UIKit
             fullAccess: { true },
             localStore: draftStore,
             readSendSettings: { try sharedStore.settings() },
-            persistThirdPartyConsent: {
-                _ = try sharedStore.updateSettings { $0.hasAcceptedThirdPartyAIConsent = true }
-            },
             hasKeyboardCredential: { _ in false },
             inlineTranslator: { request in
                 requestCount += 1
@@ -512,10 +350,8 @@ import UIKit
 
         coordinator.translate()
         #expect(coordinator.effectiveSendEngine.isLocal && coordinator.effectiveSendEngine.fellBackToLocal)
-        #expect(coordinator.pendingThirdPartyConsent == nil)
         for _ in 0..<1_000 where requestCount == 0 { await Task.yield() }
         #expect(requestCount == 1)
-        #expect(try !sharedStore.settings().hasAcceptedThirdPartyAIConsent)
     }
 }
 #endif
