@@ -82,9 +82,13 @@ public enum TranslationTone: String, Codable, CaseIterable, Sendable {
 public enum ThirdPartyAIConsentNotice {
     public static let title = "第三方 AI 数据传输提示"
     public static let confirmTitle = "同意并继续"
+    public static let saveConfirmTitle = "同意并保存"
     public static let cancelTitle = "取消"
     public static func message(for provider: AIProviderID) -> String {
         "使用 \(provider.displayName) 进行翻译或精译时，文本将直接发送至所选第三方 AI 服务商处理，本应用不在开发者服务器留存记录。"
+    }
+    public static func needsConsentBeforeSavingKey(for provider: AIProviderID, hasAcceptedConsent: Bool) -> Bool {
+        provider.requiresThirdPartyAIConsent && !hasAcceptedConsent
     }
 }
 

@@ -273,10 +273,120 @@ struct AppStoreReadinessTests {
         #expect(spy.sentCount == 1)
         #expect(receiver.translatedText == "你好")
     }
+
+    @Test func firstTimeAPIKeySaveConsentPolicyGatesRemoteProvidersOnce() {
+        #expect(ThirdPartyAIConsentNotice.saveConfirmTitle == "同意并保存")
+        #expect(!ThirdPartyAIConsentNotice.needsConsentBeforeSavingKey(for: .appleLocal, hasAcceptedConsent: false))
+        #expect(!ThirdPartyAIConsentNotice.needsConsentBeforeSavingKey(for: .appleLocal, hasAcceptedConsent: true))
+        for cloud in [AIProviderID.gemini, .openAI] {
+            #expect(ThirdPartyAIConsentNotice.needsConsentBeforeSavingKey(for: cloud, hasAcceptedConsent: false))
+            #expect(!ThirdPartyAIConsentNotice.needsConsentBeforeSavingKey(for: cloud, hasAcceptedConsent: true))
+            #expect(ThirdPartyAIConsentNotice.message(for: cloud).contains(cloud.displayName))
+        }
+    }
 }
 
 #if !SWIFT_PACKAGE && canImport(UIKit)
 import UIKit
+
+@MainActor @Suite(.serialized) struct FirstTimeAPIKeyConsentAppModelTests {
+    private final class InMemoryCredentials {
+        var stored: [AIProviderID: String] = [:]
+        func save(_ key: String, provider: AIProviderID, allowKeyboard: Bool) throws {
+            try APITranslationProvider.validateCredential(key)
+            stored[provider] = key
+        }
+        func remove(_ provider: AIProviderID) throws {
+            stored.removeValue(forKey: provider)
+        }
+        func has(_ provider: AIProviderID, keyboardOnly: Bool) -> Bool {
+            stored[provider] != nil
+        }
+    }
+
+    @Test func firstTimeGeminiKeySaveRequiresConsentOnceThenNeverPromptsAgain() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("app-gemini-consent-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try SharedStore(directory: dir, migratesRetiredProvider: true)
+        let credentials = InMemoryCredentials()
+        let app = AppModel(
+            store: store,
+            saveCredential: credentials.save,
+            removeCredential: credentials.remove,
+            hasCredential: credentials.has
+        )
+        app.settings.selectedProvider = .gemini
+        app.saveSettings()
+
+        // Invalid key must not prompt for consent or flip acceptance.
+        #expect(!app.shouldPromptThirdPartyAIConsentBeforeSavingKey("Bearer bad", for: .gemini))
+        #expect(!app.saveGeminiKey("Bearer bad"))
+        #expect(!app.settings.hasAcceptedThirdPartyAIConsent)
+        #expect(!app.geminiKeyConfigured)
+
+        // First valid Gemini key save requires one-time consent.
+        #expect(app.shouldPromptThirdPartyAIConsentBeforeSavingKey("AIzaSyValidTestKey12345", for: .gemini))
+        #expect(app.saveGeminiKey("AIzaSyValidTestKey12345", acceptingThirdPartyAIConsent: true))
+        #expect(app.geminiKeyConfigured)
+        #expect(app.settings.hasAcceptedThirdPartyAIConsent)
+        #expect(try store.settings().hasAcceptedThirdPartyAIConsent)
+        #expect(!app.needsThirdPartyAIConsent)
+
+        // Subsequent saves for Gemini or OpenAI never prompt again.
+        #expect(!app.shouldPromptThirdPartyAIConsentBeforeSavingKey("AIzaSySecondKey67890", for: .gemini))
+        #expect(!app.shouldPromptThirdPartyAIConsentBeforeSavingKey("sk-openai-valid-123456", for: .openAI))
+        #expect(!app.needsThirdPartyAIConsent(for: .openAI))
+    }
+
+    @Test func firstTimeOpenAIKeySaveRequiresConsentOnceAndLegacyMigrationStillGates() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("app-openai-consent-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try SharedStore(directory: dir, migratesRetiredProvider: true)
+        let credentials = InMemoryCredentials()
+        let app = AppModel(
+            store: store,
+            saveCredential: credentials.save,
+            removeCredential: credentials.remove,
+            hasCredential: credentials.has
+        )
+        app.settings.selectedProvider = .openAI
+        app.saveSettings()
+
+        #expect(app.shouldPromptThirdPartyAIConsentBeforeSavingKey("sk-openai-valid-123456", for: .openAI))
+        #expect(app.saveOpenAIKey("sk-openai-valid-123456", acceptingThirdPartyAIConsent: true))
+        #expect(app.openAIKeyConfigured)
+        #expect(app.settings.hasAcceptedThirdPartyAIConsent)
+        #expect(try store.settings().hasAcceptedThirdPartyAIConsent)
+        #expect(!app.needsThirdPartyAIConsent)
+        #expect(!app.needsThirdPartyAIConsent(for: .openAI))
+        #expect(!app.shouldPromptThirdPartyAIConsentBeforeSavingKey("AIzaSyValidTestKey12345", for: .gemini))
+
+        // Legacy migration: existing key in keychain with hasAcceptedThirdPartyAIConsent == false
+        // still requires one-time consent on remote AI trigger, then remembers permanently.
+        let legacyDir = FileManager.default.temporaryDirectory.appendingPathComponent("app-legacy-consent-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: legacyDir) }
+        let legacyStore = try SharedStore(directory: legacyDir, migratesRetiredProvider: true)
+        try legacyStore.updateSettings {
+            $0.selectedProvider = .openAI
+            $0.hasAcceptedThirdPartyAIConsent = false
+        }
+        let legacyCreds = InMemoryCredentials()
+        legacyCreds.stored[.openAI] = "sk-legacy-12345678"
+        let legacyApp = AppModel(
+            store: legacyStore,
+            saveCredential: legacyCreds.save,
+            removeCredential: legacyCreds.remove,
+            hasCredential: legacyCreds.has
+        )
+        #expect(legacyApp.openAIKeyConfigured)
+        #expect(legacyApp.needsThirdPartyAIConsent)
+        #expect(legacyApp.needsThirdPartyAIConsent(for: .openAI))
+        legacyApp.acceptThirdPartyAIConsent()
+        #expect(!legacyApp.needsThirdPartyAIConsent)
+        #expect(!legacyApp.needsThirdPartyAIConsent(for: .openAI))
+        #expect(try legacyStore.settings().hasAcceptedThirdPartyAIConsent)
+    }
+}
 
 @MainActor @Suite(.serialized) struct KeyboardInlineConsentTests {
     @MainActor private final class HostProxy: NSObject, UITextDocumentProxy {

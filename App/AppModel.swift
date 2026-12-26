@@ -19,23 +19,62 @@ import Observation
     var translationWorking: Bool { translationCandidates.running }
     private var store: SharedStore?
     private var lastSyncedSettings = TranslationSettings()
-    init() {
+    private let saveCredentialImpl: (String, AIProviderID, Bool) throws -> Void
+    private let removeCredentialImpl: (AIProviderID) throws -> Void
+    private let hasCredentialImpl: (AIProviderID, Bool) -> Bool
+
+    convenience init() {
+        self.init(
+            store: nil,
+            saveCredential: { key, provider, allowKeyboard in
+                try APIProviderCredentials.save(key, provider: provider, allowKeyboard: allowKeyboard)
+            },
+            removeCredential: { provider in
+                try APIProviderCredentials.remove(provider: provider)
+            },
+            hasCredential: { provider, keyboardOnly in
+                APIProviderCredentials.hasCredential(provider: provider, keyboardOnly: keyboardOnly)
+            },
+            usesLiveStore: true
+        )
+    }
+
+    init(
+        store: SharedStore?,
+        saveCredential: @escaping (String, AIProviderID, Bool) throws -> Void,
+        removeCredential: @escaping (AIProviderID) throws -> Void,
+        hasCredential: @escaping (AIProviderID, Bool) -> Bool,
+        usesLiveStore: Bool = false
+    ) {
+        self.saveCredentialImpl = saveCredential
+        self.removeCredentialImpl = removeCredential
+        self.hasCredentialImpl = hasCredential
         do {
-            store = try SharedStore.live()
+            let resolvedStore: SharedStore
+            if let store {
+                resolvedStore = store
+            } else if usesLiveStore {
+                resolvedStore = try SharedStore.live()
+            } else {
+                throw TranslationFailure.noSharedContainer
+            }
+            self.store = resolvedStore
             // Cleanup failure must not replace saved sending settings with
             // defaults or affect the existing official account connection.
-            try? LegacyReceiveCleanup(directory: store!.directory).run()
-            settings = try store!.settings()
+            try? LegacyReceiveCleanup(directory: resolvedStore.directory).run()
+            settings = try resolvedStore.settings()
             // Former releases allowed arbitrary sending source languages. The keyboard
             // can compose Chinese and English only; retain automatic identification
             // while migrating other former source choices without touching targets.
             if ![TranslationLanguage.automatic, .chinese, .english].contains(settings.source) {
-                settings = try store!.updateSettings { $0.source = .automatic }
+                settings = try resolvedStore.updateSettings { $0.source = .automatic }
             }
             lastSyncedSettings = settings; refresh()
-            syncKeyboardCredentialAccess(for: .openAI)
-            syncKeyboardCredentialAccess(for: .gemini)
-            openAIKeyConfigured = APIProviderCredentials.hasCredential(provider: .openAI)
+            if usesLiveStore {
+                syncKeyboardCredentialAccess(for: .openAI)
+                syncKeyboardCredentialAccess(for: .gemini)
+            }
+            openAIKeyConfigured = hasCredentialImpl(.openAI, false)
             openAIStatus = openAIKeyConfigured ? "API Key 已安全保存在本机钥匙串，键盘可直接使用。" : "未配置 API Key"
             refreshGeminiKeyStatus()
         }
@@ -156,6 +195,17 @@ import Observation
             hasCredential: hasCredential(for: provider)
         ).needsThirdPartyAIConsent(hasAcceptedConsent: settings.hasAcceptedThirdPartyAIConsent)
     }
+    func needsThirdPartyAIConsentBeforeSavingKey(for provider: AIProviderID) -> Bool {
+        ThirdPartyAIConsentNotice.needsConsentBeforeSavingKey(
+            for: provider,
+            hasAcceptedConsent: settings.hasAcceptedThirdPartyAIConsent
+        )
+    }
+    func shouldPromptThirdPartyAIConsentBeforeSavingKey(_ key: String, for provider: AIProviderID) -> Bool {
+        guard needsThirdPartyAIConsentBeforeSavingKey(for: provider) else { return false }
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (try? APITranslationProvider.validateCredential(trimmed)) != nil
+    }
     var selectedCloudProviderMissingKey: Bool {
         switch settings.selectedProvider {
         case .gemini: !geminiKeyConfigured
@@ -218,7 +268,7 @@ import Observation
     }
 
     private func refreshGeminiKeyStatus() {
-        geminiKeyConfigured = APIProviderCredentials.hasCredential(provider: .gemini)
+        geminiKeyConfigured = hasCredentialImpl(.gemini, false)
     }
 
     func refreshCloudModels(_ provider: AIProviderID) async {
@@ -255,15 +305,34 @@ import Observation
         saveSettings()
     }
 
-    func saveGeminiKey(_ key: String) {
-        updateGeminiCredentials {
-            try APIProviderCredentials.save(key.trimmingCharacters(in: .whitespacesAndNewlines), provider: .gemini,
-                                            allowKeyboard: true)
+    @discardableResult
+    func saveGeminiKey(_ key: String, acceptingThirdPartyAIConsent: Bool = false) -> Bool {
+        stopTranslation()
+        geminiKeyError = nil
+        let hadKey = geminiKeyConfigured
+        let previousConsent = settings.hasAcceptedThirdPartyAIConsent
+        do {
+            try saveCredentialImpl(key.trimmingCharacters(in: .whitespacesAndNewlines), .gemini, true)
+            if acceptingThirdPartyAIConsent, !settings.hasAcceptedThirdPartyAIConsent {
+                settings.hasAcceptedThirdPartyAIConsent = true
+                do { try persistSettings() }
+                catch {
+                    settings.hasAcceptedThirdPartyAIConsent = previousConsent
+                    if !hadKey { try? removeCredentialImpl(.gemini) }
+                    throw error
+                }
+            }
+            refreshGeminiKeyStatus()
+            return true
+        } catch {
+            geminiKeyError = Self.safeError(error)
+            refreshGeminiKeyStatus()
+            return false
         }
     }
 
     func deleteGeminiKey() {
-        updateGeminiCredentials { try APIProviderCredentials.remove(provider: .gemini) }
+        updateGeminiCredentials { try removeCredentialImpl(.gemini) }
     }
 
     private func updateGeminiCredentials(_ change: () throws -> Void) {
@@ -275,18 +344,26 @@ import Observation
     }
 
     @discardableResult
-    func saveOpenAIKey(_ key: String) -> Bool {
+    func saveOpenAIKey(_ key: String, acceptingThirdPartyAIConsent: Bool = false) -> Bool {
         guard !openAIBusy else { return false }
         stopTranslation()
         var configuration = settings.providerConfigurations[AIProviderID.openAI.rawValue]
             ?? .init(modelID: APITranslationProvider.defaultOpenAIModelID)
         configuration.allowKeyboard = true
+        let previousConfiguration = settings.providerConfigurations[AIProviderID.openAI.rawValue]
+        let previousConsent = settings.hasAcceptedThirdPartyAIConsent
+        let hadKey = openAIKeyConfigured
         do {
-            try APIProviderCredentials.save(key.trimmingCharacters(in: .whitespacesAndNewlines), provider: .openAI, allowKeyboard: true)
+            try saveCredentialImpl(key.trimmingCharacters(in: .whitespacesAndNewlines), .openAI, true)
             settings.providerConfigurations[AIProviderID.openAI.rawValue] = configuration
+            if acceptingThirdPartyAIConsent {
+                settings.hasAcceptedThirdPartyAIConsent = true
+            }
             do { try persistSettings() }
             catch {
-                try? APIProviderCredentials.remove(provider: .openAI)
+                settings.providerConfigurations[AIProviderID.openAI.rawValue] = previousConfiguration
+                settings.hasAcceptedThirdPartyAIConsent = previousConsent
+                if !hadKey { try? removeCredentialImpl(.openAI) }
                 throw error
             }
             openAIKeyConfigured = true
@@ -330,7 +407,7 @@ import Observation
         guard !openAIBusy else { return }
         stopTranslation()
         do {
-            try APIProviderCredentials.remove(provider: .openAI)
+            try removeCredentialImpl(.openAI)
             openAIKeyConfigured = false
             openAIStatus = "已删除本机 OpenAI API Key。"
         } catch {
