@@ -104,7 +104,7 @@ struct SendTranslationView: View {
                             }.frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
-                    Text("在聊天软件中切换到「译键 - AI翻译键盘」，输入原文并点击「发送翻译」，即可在输入框中翻译并由你确认发送。")
+                    Text("在聊天软件中切换到「AI翻译键盘」，输入原文并点击「发送翻译」，即可在输入框中翻译并由你确认发送。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }.padding()
             }.navigationTitle("发送翻译")
@@ -441,14 +441,11 @@ struct SettingsView: View {
                             geminiKey = ""
                         }
                         .disabled(geminiKey.isEmpty)
-                        Toggle("允许键盘使用 Gemini Key", isOn: Binding(
-                            get: { model.geminiKeyboardAllowed }, set: { model.setGeminiKeyboardAccess($0) }))
-                            .disabled(!model.geminiKeyConfigured && !model.geminiKeyboardAllowed)
-                        if model.geminiKeyConfigured || model.geminiKeyboardAllowed {
+                        if model.geminiKeyConfigured {
                             Button("删除本机 Gemini Key", role: .destructive) { confirmingGeminiKeyDeletion = true }
                         }
                         if let error = model.geminiKeyError { Text(error).font(.footnote).foregroundStyle(.red) }
-                        Text("Key 保存在本机钥匙串。翻译使用你自己的 Google 项目额度。")
+                        Text("Key 保存在本机钥匙串，保存后主 App 与 AI翻译键盘可直接使用。翻译使用你自己的 Google 项目额度。")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
@@ -488,19 +485,6 @@ struct SettingsView: View {
                         .disabled(model.openAIBusy || !model.openAIKeyConfigured)
                         .accessibilityIdentifier("settings.testOpenAIConnection")
                         Text("测试连接会发送一条示例短句以验证 API Key 可用性，并消耗极少量服务商额度。")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                    Section("OpenAI · 键盘授权") {
-                        Toggle("允许译键键盘使用此 Key", isOn: Binding(
-                            get: { model.settings.providerConfigurations[AIProviderID.openAI.rawValue]?.allowKeyboard == true },
-                            set: { model.setOpenAIKeyboardAccess($0) }))
-                            .disabled(model.openAIBusy || !model.openAIKeyConfigured)
-                            .accessibilityIdentifier("settings.openAIKeyboardAccess")
-                        if model.settings.providerConfigurations[AIProviderID.openAI.rawValue]?.allowKeyboard == true {
-                            Button("取消键盘授权", role: .destructive) { model.setOpenAIKeyboardAccess(false) }
-                                .disabled(model.openAIBusy)
-                        }
-                        Text("默认关闭。开启后，键盘扩展将读取本机钥匙串中的加密共享副本；关闭后立即删除共享副本。")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     Section("OpenAI · 凭据管理") {
@@ -608,7 +592,7 @@ struct SettingsView: View {
                 }
                 Section("键盘启用与接收翻译") {
                     Button("打开 App 设置") { openURL(URL(string: UIApplication.openSettingsURLString)!) }
-                    Text("设置 → 通用 → 键盘 → 键盘 → 添加新键盘 → 译键 - AI翻译键盘。允许完全访问后可共享请求与结果。原有键盘保留，使用地球键切换。")
+                    Text("设置 → 通用 → 键盘 → 键盘 → 添加新键盘 → AI翻译键盘。允许完全访问后可共享请求与结果。原有键盘保留，使用地球键切换。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 Section("隐私与数据") {
@@ -654,16 +638,16 @@ struct SettingsView: View {
                 Text("候选将恢复基础词库排序。草稿和表情记录会保留。")
             }
             .confirmationDialog("删除 OpenAI API Key？", isPresented: $confirmingOpenAIKeyDeletion, titleVisibility: .visible) {
-                Button("删除 Key 与键盘授权", role: .destructive) {
+                Button("删除本机 OpenAI Key", role: .destructive) {
                     openAIKey = ""
                     model.deleteOpenAIKey()
                 }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("只删除本机私有 Keychain 项及键盘共享副本；不会替你撤销 OpenAI 控制台中的密钥。")
+                Text("只删除本机钥匙串中的 API Key；不会替你撤销 OpenAI 控制台中的密钥。")
             }
             .confirmationDialog("删除本机 Gemini Key？", isPresented: $confirmingGeminiKeyDeletion, titleVisibility: .visible) {
-                Button("删除 Key 与键盘授权", role: .destructive) {
+                Button("删除本机 Gemini Key", role: .destructive) {
                     geminiKey = ""
                     model.deleteGeminiKey()
                 }

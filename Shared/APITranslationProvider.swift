@@ -28,13 +28,13 @@ public enum AIProviderID: String, Codable, CaseIterable, Hashable, Sendable, Ide
 
 }
 
-/// The old model field stays decodable so settings written by earlier builds can migrate.
+/// The old model and keyboard-grant fields stay decodable so settings written by earlier builds can migrate.
 public struct APIProviderConfiguration: Codable, Equatable, Sendable {
     public var modelID: String
     public var selectedModelID: String?
     public var allowKeyboard: Bool
 
-    public init(modelID: String = "", allowKeyboard: Bool = false, selectedModelID: String? = nil) {
+    public init(modelID: String = "", allowKeyboard: Bool = true, selectedModelID: String? = nil) {
         self.modelID = modelID
         self.allowKeyboard = allowKeyboard
         self.selectedModelID = selectedModelID
@@ -45,7 +45,7 @@ public struct APIProviderConfiguration: Codable, Equatable, Sendable {
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         modelID = try values.decodeIfPresent(String.self, forKey: .modelID) ?? ""
-        allowKeyboard = try values.decodeIfPresent(Bool.self, forKey: .allowKeyboard) ?? false
+        allowKeyboard = try values.decodeIfPresent(Bool.self, forKey: .allowKeyboard) ?? true
         selectedModelID = try values.decodeIfPresent(String.self, forKey: .selectedModelID)
     }
 }

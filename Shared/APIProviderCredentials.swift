@@ -13,8 +13,8 @@ enum APIProviderCredentialEpoch {
 /// BYOK credentials are separate from the unchanged ChatGPT OAuth Keychain.
 /// Private/shared items use different service namespaces because an omitted access
 /// group can otherwise match items across every group available to this process.
-/// Default private item; the full API key is mirrored only after a per-service
-/// explicit keyboard permission. Never uses App Group files or iCloud sync.
+/// Saving a valid API key stores both the private copy and the device-only shared
+/// keyboard copy; removing the key deletes both. Never uses App Group files or iCloud sync.
 public enum APIProviderCredentials {
     private struct Record: Codable {
         let id: UUID
@@ -51,8 +51,9 @@ public enum APIProviderCredentials {
         var insert = q; insert[kSecValueData] = bytes; insert[kSecAttrAccessible] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         guard SecItemAdd(insert as CFDictionary, nil) == errSecSuccess else { throw APIProviderFailure.keychainUnavailable }
     }
-    /// Stores the credential locally. Saving does not prove API or quota availability.
-    public static func save(_ credential: String, provider: AIProviderID, allowKeyboard: Bool = false) throws {
+    /// Stores the credential locally and mirrors it to the device-only shared keyboard keychain by default.
+    /// Saving does not prove API or quota availability.
+    public static func save(_ credential: String, provider: AIProviderID, allowKeyboard: Bool = true) throws {
         guard provider != .chatGPT else { throw APIProviderFailure.unsupportedProvider }
         try APITranslationProvider.validateCredential(credential)
         let previous = try? readRecord(provider, shared:false)

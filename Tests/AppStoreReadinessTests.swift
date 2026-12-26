@@ -242,6 +242,37 @@ struct AppStoreReadinessTests {
         #expect(spy.sentRequests.count == 1)
         #expect(!receiver.refining)
     }
+
+    @Test @MainActor func openAIWithLegacyAllowKeyboardFalseStillTranslatesOnKeyboardWhenKeyPresent() async throws {
+        @MainActor final class Spy {
+            var settings = TranslationSettings()
+            var sentCount = 0
+            func record(_ request: TranslationRequest) throws -> TranslationResult {
+                sentCount += 1
+                return try TranslationResult(requestID: request.id, text: "你好", provider: "OpenAI · gpt-6-luna")
+            }
+        }
+        let spy = Spy()
+        spy.settings.selectedProvider = .openAI
+        spy.settings.hasAcceptedThirdPartyAIConsent = true
+        spy.settings.providerConfigurations[AIProviderID.openAI.rawValue] = .init(modelID: "gpt-6-luna", allowKeyboard: false)
+        #expect(spy.settings.allowsSelectedProviderOnKeyboard)
+
+        let receiver = RecentReplyCoordinator(
+            settings: { spy.settings },
+            fullAccess: { true },
+            now: { Date() },
+            hasCredential: { $0 == .openAI },
+            translate: { request in try await spy.record(request) }
+        )
+        receiver.activate()
+        let token = try #require(receiver.beginPaste())
+        receiver.acceptPaste(text: "Hello", token: token)
+        receiver.translate()
+        for _ in 0..<1_000 where receiver.translatedText.isEmpty { await Task.yield() }
+        #expect(spy.sentCount == 1)
+        #expect(receiver.translatedText == "你好")
+    }
 }
 
 #if !SWIFT_PACKAGE && canImport(UIKit)

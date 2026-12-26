@@ -10,7 +10,6 @@ import Observation
     var openAIKeyConfigured = false
     var openAIBusy = false
     var geminiKeyConfigured = false
-    var geminiKeyboardAllowed = false
     var geminiKeyError: String?
     private(set) var cloudModels: [AIProviderID: [String]] = [:]
     private(set) var cloudModelErrors: [AIProviderID: String] = [:]
@@ -34,8 +33,10 @@ import Observation
                 settings = try store!.updateSettings { $0.source = .automatic }
             }
             lastSyncedSettings = settings; refresh()
+            syncKeyboardCredentialAccess(for: .openAI)
+            syncKeyboardCredentialAccess(for: .gemini)
             openAIKeyConfigured = APIProviderCredentials.hasCredential(provider: .openAI)
-            openAIStatus = openAIKeyConfigured ? "API Key 已安全保存在本机钥匙串。" : "未配置 API Key"
+            openAIStatus = openAIKeyConfigured ? "API Key 已安全保存在本机钥匙串，键盘可直接使用。" : "未配置 API Key"
             refreshGeminiKeyStatus()
         }
         catch { self.error = error.localizedDescription }
@@ -209,9 +210,15 @@ import Observation
         return "连接或翻译未完成。请检查网络、授权及模型配置；原文保留。"
     }
 
+    private func syncKeyboardCredentialAccess(for provider: AIProviderID) {
+        if APIProviderCredentials.hasCredential(provider: provider),
+           !APIProviderCredentials.hasCredential(provider: provider, keyboardOnly: true) {
+            try? APIProviderCredentials.setKeyboardAllowed(provider: provider, allowed: true)
+        }
+    }
+
     private func refreshGeminiKeyStatus() {
         geminiKeyConfigured = APIProviderCredentials.hasCredential(provider: .gemini)
-        geminiKeyboardAllowed = APIProviderCredentials.hasCredential(provider: .gemini, keyboardOnly: true)
     }
 
     func refreshCloudModels(_ provider: AIProviderID) async {
@@ -251,12 +258,8 @@ import Observation
     func saveGeminiKey(_ key: String) {
         updateGeminiCredentials {
             try APIProviderCredentials.save(key.trimmingCharacters(in: .whitespacesAndNewlines), provider: .gemini,
-                                            allowKeyboard: geminiKeyboardAllowed)
+                                            allowKeyboard: true)
         }
-    }
-
-    func setGeminiKeyboardAccess(_ allowed: Bool) {
-        updateGeminiCredentials { try APIProviderCredentials.setKeyboardAllowed(provider: .gemini, allowed: allowed) }
     }
 
     func deleteGeminiKey() {
@@ -277,9 +280,9 @@ import Observation
         stopTranslation()
         var configuration = settings.providerConfigurations[AIProviderID.openAI.rawValue]
             ?? .init(modelID: APITranslationProvider.defaultOpenAIModelID)
-        configuration.allowKeyboard = false
+        configuration.allowKeyboard = true
         do {
-            try APIProviderCredentials.save(key, provider: .openAI, allowKeyboard: false)
+            try APIProviderCredentials.save(key.trimmingCharacters(in: .whitespacesAndNewlines), provider: .openAI, allowKeyboard: true)
             settings.providerConfigurations[AIProviderID.openAI.rawValue] = configuration
             do { try persistSettings() }
             catch {
@@ -287,7 +290,7 @@ import Observation
                 throw error
             }
             openAIKeyConfigured = true
-            openAIStatus = "API Key 已安全保存在本机钥匙串；键盘授权默认关闭。"
+            openAIStatus = "API Key 已安全保存在本机钥匙串，键盘可直接使用。"
             return true
         } catch {
             openAIStatus = Self.safeError(error)
@@ -323,45 +326,13 @@ import Observation
         }
     }
 
-    @discardableResult
-    func setOpenAIKeyboardAccess(_ allowed: Bool) -> Bool {
-        guard !openAIBusy else { return false }
-        stopTranslation()
-        let previous = settings.providerConfigurations[AIProviderID.openAI.rawValue]
-        do {
-            try APIProviderCredentials.setKeyboardAllowed(provider: .openAI, allowed: allowed)
-            var configuration = previous ?? .init(modelID: APITranslationProvider.defaultOpenAIModelID)
-            configuration.allowKeyboard = allowed
-            settings.providerConfigurations[AIProviderID.openAI.rawValue] = configuration
-            do { try persistSettings() }
-            catch {
-                try? APIProviderCredentials.setKeyboardAllowed(provider: .openAI, allowed: previous?.allowKeyboard == true)
-                settings.providerConfigurations[AIProviderID.openAI.rawValue] = previous
-                throw error
-            }
-            openAIStatus = allowed
-                ? "已允许译键键盘使用此 API Key，仅在你点击翻译时发送请求。"
-                : "已取消键盘授权并移除共享副本，主 App 中的 API Key 保留。"
-            return true
-        } catch {
-            openAIStatus = Self.safeError(error)
-            self.error = Self.safeError(error)
-            return false
-        }
-    }
-
     func deleteOpenAIKey() {
         guard !openAIBusy else { return }
         stopTranslation()
         do {
             try APIProviderCredentials.remove(provider: .openAI)
-            var configuration = settings.providerConfigurations[AIProviderID.openAI.rawValue]
-                ?? .init(modelID: APITranslationProvider.defaultOpenAIModelID)
-            configuration.allowKeyboard = false
-            settings.providerConfigurations[AIProviderID.openAI.rawValue] = configuration
-            try persistSettings()
             openAIKeyConfigured = false
-            openAIStatus = "已删除本机 OpenAI API Key 及键盘共享副本。"
+            openAIStatus = "已删除本机 OpenAI API Key。"
         } catch {
             openAIStatus = Self.safeError(error)
             self.error = Self.safeError(error)

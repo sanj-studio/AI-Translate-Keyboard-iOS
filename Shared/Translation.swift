@@ -167,8 +167,7 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
     }
     var allowsSelectedProviderOnKeyboard: Bool {
         switch selectedProvider {
-        case .gemini, .appleLocal: true
-        case .openAI: providerConfiguration.allowKeyboard
+        case .gemini, .openAI, .appleLocal: true
         case .chatGPT: keyboardDirectTranslation
         default: false
         }

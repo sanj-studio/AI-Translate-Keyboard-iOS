@@ -17,7 +17,7 @@ struct KeyboardTestView: View {
     var body: some View {
         ScrollView {
         VStack(alignment: .leading, spacing: 16) {
-            Text("切到「译键 - AI翻译键盘」后，可在此直接输入，再点“发送翻译”测试原位翻译。预填文字用于检查已有内容保留。").font(.footnote)
+            Text("切到「AI翻译键盘」后，可在此直接输入，再点“发送翻译”测试原位翻译。预填文字用于检查已有内容保留。").font(.footnote)
             testInput.frame(height: 160)
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(.secondary))
             #if DEBUG

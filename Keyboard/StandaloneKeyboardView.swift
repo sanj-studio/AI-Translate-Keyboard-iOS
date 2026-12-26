@@ -172,7 +172,7 @@ struct StandaloneKeyboardPanel: View {
             .background(KeyboardKeyPalette.background)
             .contentShape(Rectangle())
             .accessibilityElement(children: .contain)
-            .accessibilityLabel("译键 - AI翻译键盘")
+            .accessibilityLabel("AI翻译键盘")
             .accessibilityIdentifier("draft.keyboardRoot")
         }
         .onAppear { reloadCandidatePresentation() }

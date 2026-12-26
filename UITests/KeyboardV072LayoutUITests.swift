@@ -1354,13 +1354,13 @@ import UIKit
         tapCell(["通用", "General"])
         tapCell(["键盘", "Keyboard"])
         tapCell(["KEYBOARDS", "Keyboards", "键盘"])
-        let installedLabels = ["译键 - AI翻译键盘 — 译键", "TransKey Keyboard — TransKey",
-                               "com.sanj.transkey.keyboard", "译键 - AI翻译键盘", "TransKey Keyboard",
+        let installedLabels = ["AI翻译键盘 — 译键", "AI Translator — TransKey",
+                               "com.sanj.transkey.keyboard", "AI翻译键盘", "AI Translator",
                                "译键", "TransKey", "AI Translate — AI Chat Translator",
                                "AI Translate", "AI Chat Translator"]
         if cell(installedLabels) == nil {
             tapCell(["添加新键盘…", "添加新键盘", "Add New Keyboard…", "Add New Keyboard..."])
-            tapCell(["译键", "TransKey", "译键 - AI翻译键盘", "TransKey Keyboard", "AI Chat Translator", "AI Translate"])
+            tapCell(["译键", "TransKey", "AI翻译键盘", "AI Translator", "AI Chat Translator", "AI Translate"])
         }
         tapCell(installedLabels)
         let access = settings.switches.matching(NSPredicate(format: "label CONTAINS %@ OR label CONTAINS %@", "完全访问", "Full Access")).firstMatch

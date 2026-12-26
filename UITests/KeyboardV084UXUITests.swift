@@ -1261,7 +1261,7 @@ import UniformTypeIdentifiers
         try keyboardList(settings)
         if !settings.cells["com.sanj.transkey.keyboard"].exists {
             try tapSettings(["添加新键盘…", "添加新键盘", "Add New Keyboard…", "Add New Keyboard..."], in: settings)
-            try tapSettings(["译键", "TransKey", "译键 - AI翻译键盘", "TransKey Keyboard", "AI Chat Translator", "AI Translate"], in: settings)
+            try tapSettings(["译键", "TransKey", "AI翻译键盘", "AI Translator", "AI Chat Translator", "AI Translate"], in: settings)
         }
         try openKeyboard(settings)
         let access = fullAccess(settings)
@@ -1281,8 +1281,8 @@ import UniformTypeIdentifiers
         try tapSettings(["KEYBOARDS", "Keyboards", "键盘"], in: settings)
     }
     private func openKeyboard(_ settings: XCUIApplication) throws {
-        try tapSettings(["译键 - AI翻译键盘 — 译键", "TransKey Keyboard — TransKey",
-                         "com.sanj.transkey.keyboard", "译键 - AI翻译键盘", "TransKey Keyboard",
+        try tapSettings(["AI翻译键盘 — 译键", "AI Translator — TransKey",
+                         "com.sanj.transkey.keyboard", "AI翻译键盘", "AI Translator",
                          "译键", "TransKey", "AI Translate — AI Chat Translator",
                          "AI Translate", "AI Chat Translator"], in: settings)
     }

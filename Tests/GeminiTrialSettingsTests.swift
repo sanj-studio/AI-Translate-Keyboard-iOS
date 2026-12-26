@@ -32,6 +32,30 @@ struct FixedCloudSettingsTests {
         #expect(try store.settings().selectedProvider == .appleLocal)
     }
 
+    @Test func legacyAllowKeyboardFalseNeverBlocksCloudProvidersOnKeyboard() throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: path) }
+        let store = try SharedStore(directory: path, migratesRetiredProvider: true)
+        let legacyDisabled = #"""
+        {"selectedProvider":"openAI",
+         "providerConfigurations":{"openAI":{"modelID":"gpt-6-luna","allowKeyboard":false},
+         "gemini":{"modelID":"gemini-3.5-flash-lite","allowKeyboard":false}}}
+        """#
+        try Data(legacyDisabled.utf8).write(to: path.appendingPathComponent("settings.json"))
+        let openAISettings = try store.settings()
+        #expect(openAISettings.selectedProvider == .openAI)
+        #expect(openAISettings.providerConfigurations["openAI"]?.allowKeyboard == false)
+        #expect(openAISettings.allowsSelectedProviderOnKeyboard)
+
+        let geminiSettings = try store.updateSettings { $0.selectedProvider = .gemini }
+        #expect(geminiSettings.allowsSelectedProviderOnKeyboard)
+
+        // Fresh configurations and JSON without allowKeyboard default allowKeyboard to true.
+        #expect(APIProviderConfiguration().allowKeyboard)
+        let omitted = try JSONDecoder().decode(APIProviderConfiguration.self, from: Data(#"{"modelID":"gpt-6-luna"}"#.utf8))
+        #expect(omitted.allowKeyboard)
+    }
+
     @Test func retiredSelectionsMigrateWithoutOverwritingOtherSettings() throws {
         let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: path) }
