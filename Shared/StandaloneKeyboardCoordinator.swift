@@ -971,7 +971,7 @@ enum KeyboardReturnAction: Equatable {
             return accepted
         }
         do {
-            if !english, layout == "letters", Self.isPinyin(key) {
+            if routesToPinyinComposition(key) {
                 guard let engine, compositionIsSynchronized() else { return false }
                 guard engine.typeASCII(key) else { notice = spellingLimitNotice; return false }
                 try draft.setComposition(engine.compositionString)
@@ -1287,11 +1287,18 @@ enum KeyboardReturnAction: Equatable {
     private static func isPinyin(_ key: String) -> Bool {
         !key.isEmpty && key.utf8.allSatisfy { (97...122).contains($0) || $0 == 39 }
     }
+    private func routesToPinyinComposition(_ key: String) -> Bool {
+        guard !english, layout == "letters", Self.isPinyin(key) else { return false }
+        if key == "'" {
+            return !compositionText.isEmpty && !isT9Composing
+        }
+        return true
+    }
     private func typeHost(_ key: String) -> Bool {
         do {
             if key.contains("\n") { newline(); return false }
             try discardDetachedHostCompositionForNewInput()
-            if !english, layout == "letters", Self.isPinyin(key) {
+            if routesToPinyinComposition(key) {
                 guard let engine else { throw LocalPinyinFailure.engineUnavailable }
                 if hostComposition.isEmpty {
                     inlineAnchor = nil

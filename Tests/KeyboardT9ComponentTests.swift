@@ -223,6 +223,114 @@ import Testing
         #expect(probe.frames["draft.emojiToolbar"] == nil)
     }
 
+    @Test func hostedT9LeftColumnScrollsVerticallyInIdlePunctuationAndComposingSyllables() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("t9-left-scroll-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shared = try SharedStore(directory: root.appendingPathComponent("shared"))
+        try shared.updateSettings {
+            $0.inputLayout = .t9NineKey
+        }
+        let proxy = MockT9Proxy()
+        let model = try makeCoordinator(proxy: proxy, sharedStore: shared, draftDir: root.appendingPathComponent("draft"))
+
+        let probe = KeyFrameProbe()
+        let proposedSize = CGSize(width: 390, height: 420)
+        let panel = StandaloneKeyboardPanel(model: model)
+            .frame(width: proposedSize.width, height: proposedSize.height)
+            .coordinateSpace(name: KeyboardTestKeyFrames.coordinateSpace)
+            .onPreferenceChange(KeyboardTestKeyFrames.self) { frames in
+                Task { @MainActor in probe.frames = frames }
+            }
+        let host = try await hostingCanvas(panel.ignoresSafeArea(), size: proposedSize)
+        defer { host.close() }
+
+        // 1) Idle state: 4 primary punctuation items fill the exact left-column viewport (each 1/4 height),
+        // while extended Sogou punctuation overflows inside a vertical UIScrollView without breaking the 312pt cap.
+        try await Task.sleep(for: .milliseconds(180))
+        host.canvas.layoutIfNeeded(); host.hostView.layoutIfNeeded()
+
+        let leftFrame = try #require(probe.frames["draft.t9.leftColumn"])
+        #expect(leftFrame.maxY <= 312.5, "Idle left column exceeded 312pt height lock: maxY=\(leftFrame.maxY)")
+        let expectedCellHeight = leftFrame.height / 4.0
+
+        for (index, punct) in KeyboardT9Layout.idleLeftPrimaryPunctuation.enumerated() {
+            let cellFrame = try #require(probe.frames["draft.t9.punct.\(punct)"], "Missing primary punct \(punct)")
+            #expect(abs(cellFrame.height - expectedCellHeight) <= 1.0,
+                    "Primary punct \(punct) height \(cellFrame.height) != expected \(expectedCellHeight)")
+            #expect(cellFrame.minY >= leftFrame.minY - 0.5)
+            #expect(cellFrame.maxY <= leftFrame.maxY + 0.5)
+            let expectedMinY = leftFrame.minY + CGFloat(index) * expectedCellHeight
+            #expect(abs(cellFrame.minY - expectedMinY) <= 1.5,
+                    "Primary punct \(punct) minY \(cellFrame.minY) != expected \(expectedMinY)")
+        }
+
+        for punct in KeyboardT9Layout.idleLeftExtendedPunctuation {
+            let cellFrame = try #require(probe.frames["draft.t9.punct.\(punct)"], "Missing extended punct \(punct)")
+            #expect(abs(cellFrame.height - expectedCellHeight) <= 1.0)
+            #expect(cellFrame.minY >= leftFrame.maxY - 1.0,
+                    "Extended punct \(punct) should start below initial 4-item viewport")
+        }
+
+        let idleScrollView = try #require(findVerticalScrollView(in: host.hostView),
+                                          "Expected vertical UIScrollView for idle T9 punctuation column")
+        let expectedContentHeight = expectedCellHeight * CGFloat(KeyboardT9Layout.idleLeftPunctuation.count)
+        #expect(idleScrollView.contentSize.height > idleScrollView.bounds.height + 10,
+                "Idle punctuation ScrollView should overflow vertically: content=\(idleScrollView.contentSize.height), bounds=\(idleScrollView.bounds.height)")
+        #expect(abs(idleScrollView.contentSize.height - expectedContentHeight) <= 6.0)
+
+        // Programmatically scroll upward to reveal extended punctuation (~, ', 、, etc.) and verify every symbol inserts verbatim.
+        let scrollOffset = expectedCellHeight * 2.0
+        idleScrollView.setContentOffset(CGPoint(x: 0, y: scrollOffset), animated: false)
+        idleScrollView.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(abs(idleScrollView.contentOffset.y - scrollOffset) <= 1.5)
+        for sample in KeyboardT9Layout.idleLeftPunctuation {
+            model.type(sample)
+        }
+        #expect(proxy.documentContextBeforeInput == KeyboardT9Layout.idleLeftPunctuation.joined())
+
+        // 2) Composing state: > 4 matching syllables overflow vertically in the left-column ScrollView
+        // and selecting an overflow syllable locks it cleanly without breaking the 312pt height lock.
+        for d in "7426" { #expect(model.typeT9Digit(String(d))) }
+        try await Task.sleep(for: .milliseconds(180))
+        host.canvas.layoutIfNeeded(); host.hostView.layoutIfNeeded()
+
+        #expect(model.t9Syllables.count > 4, "Expected > 4 syllables for 7426, got \(model.t9Syllables.count)")
+        let composingLeftFrame = try #require(probe.frames["draft.t9.leftColumn"])
+        #expect(composingLeftFrame.maxY <= 312.5, "Composing left column exceeded 312pt lock: maxY=\(composingLeftFrame.maxY)")
+
+        let syllableScrollView = try #require(findVerticalScrollView(in: host.hostView),
+                                              "Expected vertical UIScrollView for composing T9 syllable list")
+        #expect(syllableScrollView.contentSize.height > syllableScrollView.bounds.height + 5,
+                "Composing syllable ScrollView should overflow vertically when > 4 syllables: content=\(syllableScrollView.contentSize.height), bounds=\(syllableScrollView.bounds.height)")
+
+        // Scroll downward to reveal later syllables and select one beyond index 3.
+        let maxOffsetY = max(0, syllableScrollView.contentSize.height - syllableScrollView.bounds.height)
+        syllableScrollView.setContentOffset(CGPoint(x: 0, y: maxOffsetY), animated: false)
+        syllableScrollView.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(syllableScrollView.contentOffset.y > 0)
+
+        let overflowSyllable = model.t9Syllables[4]
+        model.selectT9Syllable(overflowSyllable.text)
+        #expect(model.displayCompositionText.hasPrefix(overflowSyllable.text))
+    }
+
+    private func findVerticalScrollView(in root: UIView) -> UIScrollView? {
+        var matches: [UIScrollView] = []
+        func collect(_ view: UIView) {
+            if let scroll = view as? UIScrollView,
+               scroll.bounds.height > 80,
+               scroll.bounds.width < 120,
+               scroll.contentSize.height > scroll.bounds.height {
+                matches.append(scroll)
+            }
+            for child in view.subviews { collect(child) }
+        }
+        collect(root)
+        return matches.first
+    }
+
     private struct HostedCanvas {
         let window: UIWindow
         let canvas: UIView

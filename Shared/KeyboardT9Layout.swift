@@ -10,7 +10,23 @@ public enum KeyboardT9Layout {
         }
     }
 
-    public static let idleLeftPunctuation = ["，", "。", "？", "！"]
+    /// Number of punctuation cells visible at once in the idle T9 left column.
+    public static let idleLeftVisibleCount = 4
+
+    /// Top 4 highest-frequency Chinese punctuation symbols shown in the initial idle viewport.
+    public static let idleLeftPrimaryPunctuation = ["，", "。", "？", "！"]
+
+    /// Additional Sogou-ordered common punctuation revealed by scrolling the idle left column upward.
+    public static let idleLeftExtendedPunctuation = ["、", "~", "：", "；", "…", "'", "\"", "（", "）", "@"]
+
+    /// Full vertically scrollable punctuation list for the idle T9 left column.
+    public static let idleLeftPunctuation = idleLeftPrimaryPunctuation + idleLeftExtendedPunctuation
+
+    /// Height of a single idle left-column punctuation cell (exactly 1/4 of column height).
+    public static func idleLeftPunctuationCellHeight(columnHeight: Double) -> Double {
+        guard columnHeight.isFinite, columnHeight > 0 else { return 0 }
+        return columnHeight / Double(idleLeftVisibleCount)
+    }
 
     public static let centerRows: [[KeySpec]] = [
         [.init(digit: "1", letters: "@ / ."), .init(digit: "2", letters: "ABC"), .init(digit: "3", letters: "DEF")],

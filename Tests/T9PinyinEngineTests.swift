@@ -177,7 +177,27 @@ import Testing
         let runaway = KeyboardKeyGridMetrics.panelVerticalLayout(containerHeight: 480)
         #expect(runaway.panelHeight <= 312.0)
         #expect(runaway.rowHeight <= 58.5)
-        #expect(KeyboardT9Layout.idleLeftPunctuation == ["，", "。", "？", "！"])
+        #expect(KeyboardT9Layout.idleLeftVisibleCount == 4)
+        #expect(KeyboardT9Layout.idleLeftPrimaryPunctuation == ["，", "。", "？", "！"])
+        #expect(KeyboardT9Layout.idleLeftExtendedPunctuation == ["、", "~", "：", "；", "…", "'", "\"", "（", "）", "@"])
+        #expect(KeyboardT9Layout.idleLeftPunctuation == [
+            "，", "。", "？", "！",
+            "、", "~", "：", "；", "…", "'", "\"", "（", "）", "@"
+        ])
+        #expect(abs(KeyboardT9Layout.idleLeftPunctuationCellHeight(columnHeight: 175.5) - 43.875) < 0.001)
         #expect(KeyboardT9Layout.centerRows.flatMap(\.self).map(\.digit) == ["1", "2", "3", "4", "5", "6", "7", "8", "9"])
+    }
+
+    @Test func overflowSyllableListExposesMoreThanFourItemsAndAllowsSelectingLaterSyllable() throws {
+        let engine = try makeEngine()
+        // 7426 matches many syllables (e.g. qian/pian/shan/qi/pi/ri/si/sh/p/q/r/s)
+        #expect(engine.typeT9("7426"))
+        #expect(engine.t9Syllables.count > 4, "Expected > 4 syllables for 7426, got \(engine.t9Syllables.map(\.text))")
+
+        // Select a syllable positioned past the first 4 visible rows.
+        let overflowSyllable = engine.t9Syllables[4]
+        #expect(engine.selectT9Syllable(overflowSyllable.text))
+        #expect(engine.t9LockedSyllables == [overflowSyllable.text])
+        #expect(engine.t9ConfirmablePinyin.hasPrefix(overflowSyllable.text))
     }
 }

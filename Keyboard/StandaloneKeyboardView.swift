@@ -1326,70 +1326,97 @@ struct StandaloneKeyboardPanel: View {
     }
 
     private func t9LeftColumn(width: CGFloat, height: CGFloat, isComposing: Bool) -> some View {
-        let punctHeight = height / CGFloat(KeyboardT9Layout.idleLeftPunctuation.count)
+        let punctHeight = CGFloat(KeyboardT9Layout.idleLeftPunctuationCellHeight(columnHeight: Double(height)))
         let syllableHeight = max(32, height / 4.2)
+        let horizontalInset = CGFloat(KeyboardKeyGridMetrics.faceHorizontalInset(cell: Double(width)))
+        let verticalInset = CGFloat(KeyboardKeyGridMetrics.faceVerticalInset(cell: Double(height), numericPadRow: true))
         return Group {
             if isComposing {
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 0) {
-                        ForEach(Array(model.t9Syllables.enumerated()), id: \.element.id) { index, syllable in
-                            if index > 0 {
-                                Rectangle()
-                                    .fill(KeyboardKeyPalette.edge)
-                                    .frame(height: 0.5)
-                                    .padding(.horizontal, width * 0.16)
-                                    .accessibilityHidden(true)
+                ScrollViewReader { scrollProxy in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        VStack(spacing: 0) {
+                            ForEach(Array(model.t9Syllables.enumerated()), id: \.element.id) { index, syllable in
+                                Button {
+                                    model.selectT9Syllable(syllable.text)
+                                } label: {
+                                    Text(syllable.text)
+                                        .font(.system(size: 15, weight: syllable.isSelected ? .semibold : .medium))
+                                        .minimumScaleFactor(0.68)
+                                        .lineLimit(1)
+                                        .foregroundStyle(syllable.isSelected ? Color.white : KeyboardKeyPalette.foreground)
+                                        .frame(width: max(0, width - 10), height: max(24, syllableHeight - 6))
+                                        .background(
+                                            syllable.isSelected ? Color.accentColor : Color.clear,
+                                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        )
+                                        .frame(width: width, height: syllableHeight)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .id(syllable.id)
+                                .overlay(alignment: .top) {
+                                    if index > 0 {
+                                        Rectangle()
+                                            .fill(KeyboardKeyPalette.edge)
+                                            .frame(height: 0.5)
+                                            .padding(.horizontal, width * 0.16)
+                                            .allowsHitTesting(false)
+                                            .accessibilityHidden(true)
+                                    }
+                                }
+                                .accessibilityIdentifier("draft.t9.syllable.\(syllable.text)")
+                                .accessibilityLabel(syllable.text)
+                                .accessibilityAddTraits(syllable.isSelected ? .isSelected : [])
+                                .captureKeyboardTestFrame("draft.t9.syllable.\(syllable.text)")
                             }
-                            Button {
-                                model.selectT9Syllable(syllable.text)
-                            } label: {
-                                Text(syllable.text)
-                                    .font(.system(size: 15, weight: syllable.isSelected ? .semibold : .medium))
-                                    .minimumScaleFactor(0.68)
-                                    .lineLimit(1)
-                                    .foregroundStyle(syllable.isSelected ? Color.white : KeyboardKeyPalette.foreground)
-                                    .frame(width: max(0, width - 10), height: max(24, syllableHeight - 6))
-                                    .background(
-                                        syllable.isSelected ? Color.accentColor : Color.clear,
-                                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    )
-                                    .frame(width: width, height: syllableHeight)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("draft.t9.syllable.\(syllable.text)")
-                            .accessibilityLabel(syllable.text)
-                            .accessibilityAddTraits(syllable.isSelected ? .isSelected : [])
+                        }
+                        .padding(.vertical, 3)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .onChange(of: model.t9Syllables.map(\.id)) { _, ids in
+                        if let first = ids.first {
+                            scrollProxy.scrollTo(first, anchor: .top)
                         }
                     }
-                    .padding(.vertical, 3)
                 }
                 .frame(width: width, height: height)
                 .clipped()
+                .mask {
+                    RoundedRectangle(cornerRadius: KeyboardKeyGridMetrics.cornerRadius, style: .continuous)
+                        .padding(.horizontal, horizontalInset)
+                        .padding(.vertical, verticalInset)
+                }
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("拼音音节候选列表")
                 .accessibilityIdentifier("draft.t9.syllableList")
             } else {
-                VStack(spacing: 0) {
-                    ForEach(KeyboardT9Layout.idleLeftPunctuation, id: \.self) { punct in
-                        key(punct, id: "draft.t9.punct.\(punct)", height: punctHeight, width: width,
-                            modifier: true, sharesFace: true) {
-                            model.type(punct)
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 0) {
+                        ForEach(Array(KeyboardT9Layout.idleLeftPunctuation.enumerated()), id: \.element) { index, punct in
+                            key(punct, id: "draft.t9.punct.\(punct)", height: punctHeight, width: width,
+                                modifier: true, sharesFace: true) {
+                                model.type(punct)
+                            }
+                            .overlay(alignment: .top) {
+                                if index > 0 {
+                                    Rectangle()
+                                        .fill(KeyboardKeyPalette.edge)
+                                        .frame(height: 0.5)
+                                        .padding(.horizontal, width * 0.21)
+                                        .allowsHitTesting(false)
+                                        .accessibilityHidden(true)
+                                }
+                            }
                         }
                     }
                 }
+                .scrollBounceBehavior(.basedOnSize)
                 .frame(width: width, height: height)
-                .overlay {
-                    VStack(spacing: 0) {
-                        ForEach(1..<KeyboardT9Layout.idleLeftPunctuation.count, id: \.self) { _ in
-                            Spacer(minLength: 0)
-                            Rectangle().fill(KeyboardKeyPalette.edge).frame(height: 0.5)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, width * 0.21)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                .clipped()
+                .mask {
+                    RoundedRectangle(cornerRadius: KeyboardKeyGridMetrics.cornerRadius, style: .continuous)
+                        .padding(.horizontal, horizontalInset)
+                        .padding(.vertical, verticalInset)
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("常用中文标点")
