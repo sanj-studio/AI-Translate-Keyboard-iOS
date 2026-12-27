@@ -164,6 +164,7 @@ struct StandaloneKeyboardPanel: View {
             }
             .padding(.horizontal, metrics.horizontalPadding)
             .padding(.vertical, metrics.verticalPadding)
+            .frame(width: geometry.size.width, height: metrics.panelHeight, alignment: .top)
             .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
             .background(KeyboardKeyPalette.background)
             .contentShape(Rectangle())
@@ -1508,25 +1509,29 @@ struct StandaloneKeyboardPanel: View {
     }
 
     /// Widths depend only on the assigned viewport, never on spelling or labels.
+    /// Heights are bounded by KeyboardKeyGridMetrics so transient OS container
+    /// expansion (e.g. system paste alerts) cannot stretch key rows off-screen.
     private struct Metrics {
+        let panelHeight: CGFloat
         let toolbar: CGFloat
         let context: CGFloat
         let header: CGFloat
         let keyArea: CGFloat
-        let sectionGap: CGFloat = 2
+        let sectionGap: CGFloat
         let horizontalPadding = CGFloat(KeyboardLetterKeyLayout.horizontalPadding)
         let verticalPadding: CGFloat
         let keyHeight: CGFloat
         let gridWidth: CGFloat
         init(size: CGSize) {
-            let compact = size.height < KeyboardKeyGridMetrics.compactThreshold
-            toolbar = compact ? 28 : 36
-            context = CGFloat(KeyboardLetterKeyLayout.candidateHeight(compact: compact))
+            let vertical = KeyboardKeyGridMetrics.panelVerticalLayout(containerHeight: Double(size.height))
+            panelHeight = CGFloat(vertical.panelHeight)
+            toolbar = CGFloat(vertical.toolbarHeight)
+            context = CGFloat(vertical.candidateHeight)
             header = toolbar + context
-            verticalPadding = compact ? 2 : 4
-            let reserved = header + sectionGap + verticalPadding * 2
-            keyArea = max(0, size.height - reserved)
-            keyHeight = KeyboardKeyGridMetrics.rowHeight(keyArea: keyArea)
+            sectionGap = CGFloat(vertical.sectionGap)
+            verticalPadding = CGFloat(vertical.verticalPadding)
+            keyArea = CGFloat(vertical.keyAreaHeight)
+            keyHeight = CGFloat(vertical.rowHeight)
             gridWidth = max(0, size.width - KeyboardKeyGridMetrics.horizontalInset * 2)
         }
     }

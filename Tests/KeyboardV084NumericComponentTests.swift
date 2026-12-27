@@ -220,6 +220,44 @@ import Testing
         }
     }
 
+    @Test func extreme850PointContainerKeepsAllFourKeyRowsBoundedAndOnScreen() async throws {
+        let dictionary = try #require(Bundle.main.url(forResource: "dict_pinyin", withExtension: "dat"))
+        let draftRoot = FileManager.default.temporaryDirectory.appendingPathComponent("extreme-height-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: draftRoot) }
+        let store = try KeyboardDraftStore(directory: draftRoot)
+        try store.saveInputPreference(.aiInput)
+        let model = StandaloneKeyboardCoordinator(proxy: { nil }, fullAccess: { false },
+                                                 localStore: store, dictionaryURL: dictionary)
+        model.beginAIComposition()
+        let extremeSize = CGSize(width: 390, height: 850)
+        let probe = KeyFrameProbe()
+        let panel = StandaloneKeyboardPanel(model: model)
+            .frame(width: extremeSize.width, height: extremeSize.height)
+            .coordinateSpace(name: KeyboardTestKeyFrames.coordinateSpace)
+            .onPreferenceChange(KeyboardTestKeyFrames.self) { frames in
+                Task { @MainActor in probe.frames = frames }
+            }
+        let host = try await hostingCanvas(panel.ignoresSafeArea(), panelSize: extremeSize, dark: false)
+        defer { host.close() }
+        try await Task.sleep(for: .milliseconds(150))
+        host.canvas.layoutIfNeeded(); host.hostView.layoutIfNeeded()
+
+        let keyIDs = KeyboardLetterRows.letters.flatMap { $0.map { "draft.key.\($0)" } } +
+            ["draft.shift", "draft.backspace", "draft.openSymbols", "draft.symbols",
+             "draft.comma", "draft.space", "draft.mode", "draft.return"]
+        for id in keyIDs {
+            let frame = try #require(probe.frames[id], "Missing key frame: \(id)")
+            #expect((45.0...60.0).contains(frame.height),
+                    "Key \(id) stretched to \(frame.height)pt inside 850pt container")
+            #expect(frame.minY >= -0.01 && frame.maxY <= KeyboardKeyGridMetrics.maxPanelHeight + 0.01,
+                    "Key \(id) escaped capped panel height: maxY=\(frame.maxY)")
+        }
+        let bottomRowFrame = try #require(probe.frames["draft.space"])
+        let topRowFrame = try #require(probe.frames["draft.key.q"])
+        #expect(bottomRowFrame.minY > topRowFrame.maxY)
+        #expect(bottomRowFrame.maxY <= KeyboardKeyGridMetrics.maxPanelHeight + 0.01)
+    }
+
     private struct HostingCanvas {
         let canvas: UIView
         let hostView: UIView

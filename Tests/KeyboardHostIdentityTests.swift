@@ -1050,12 +1050,16 @@ import UIKit
         model.refresh()
         #expect(reads == 0 && receiver.requestID == nil)
         model.openQuickReceive()
+        // Clipboard read is deferred asynchronously so it never blocks the panel transition.
+        #expect(model.quickReceivePresented && reads == 0 && receiver.requestID == nil)
+        for _ in 0..<20 where reads == 0 { await Task.yield() }
         #expect(model.quickReceivePresented && reads == 1 && receiver.requestID == nil)
         model.closeQuickReceive()
         clipboard = "สวัสดี"
         model.openQuickReceive()
         model.openQuickReceive()
         model.refresh()
+        for _ in 0..<20 where reads < 2 { await Task.yield() }
         #expect(reads == 2 && receiver.sourceText == "สวัสดี" && receiver.requestID != nil)
         for _ in 0..<1000 {
             if !receiver.working { break }
@@ -1084,6 +1088,8 @@ import UIKit
                 reads += 1; return clipboard
             }, pasteboardChangeCount: { count })
         first.activate(); first.openQuickReceive()
+        #expect(first.quickReceivePresented && reads == 0)
+        for _ in 0..<20 where reads == 0 { await Task.yield() }
         #expect(first.quickReceivePresented && reads == 1)
         #expect(try store.loadToolbarPreference() == .init(receiveSelected: true, pasteboardChangeCount: 10))
         first.deactivate()
@@ -1096,9 +1102,12 @@ import UIKit
             }, pasteboardChangeCount: { count })
         reopened.activate()
         #expect(reopened.quickReceivePresented, "The selected top tab must restore as 接收翻译")
+        #expect(reads == 1, "activate() must not block synchronously reading UIPasteboard")
+        for _ in 0..<20 where reads < 2 { await Task.yield() }
         #expect(reads == 2 && reopenedReply.sourceText == "สวัสดี")
         #expect(reopenedReply.requestID != nil)
         reopened.activate(); reopened.refresh()
+        for _ in 0..<10 { await Task.yield() }
         #expect(reads == 2, "Duplicate appearance/refresh must not reread the same clipboard generation")
         for _ in 0..<1000 where reopenedReply.working { await Task.yield() }
         #expect(reopenedReply.translatedText == "你好")
@@ -1109,11 +1118,12 @@ import UIKit
             quickReceiveCoordinator: reply(), readClipboardForExplicitEntry: { reads += 1; return clipboard },
             pasteboardChangeCount: { count })
         sent.activate()
+        for _ in 0..<10 { await Task.yield() }
         #expect(!sent.quickReceivePresented && reads == 2)
         #expect(try store.loadToolbarPreference()?.receiveSelected == false)
     }
 
-    @Test func quickReceiveImageOrMixedClipboardGenerationIsConsumedWithoutModelOrHostWrite() throws {
+    @Test func quickReceiveImageOrMixedClipboardGenerationIsConsumedWithoutModelOrHostWrite() async throws {
         try Host.installObjectiveCGetter()
         let host = Host(), store = try store()
         defer { try? FileManager.default.removeItem(at: store.directory) }
@@ -1123,13 +1133,17 @@ import UIKit
         let first = StandaloneKeyboardCoordinator(proxy: { host }, fullAccess: { false }, localStore: store,
             quickReceiveCoordinator: firstReply,
             readClipboardForExplicitEntry: { reads += 1; return nil }, pasteboardChangeCount: { count })
-        first.activate(); first.openQuickReceive(); first.deactivate()
+        first.activate(); first.openQuickReceive()
+        for _ in 0..<20 where reads < 1 { await Task.yield() }
+        #expect(reads == 1)
+        first.deactivate()
         count = 21
         let imageReply = RecentReplyCoordinator(fullAccess: { true })
         let imageReopen = StandaloneKeyboardCoordinator(proxy: { host }, fullAccess: { false }, localStore: store,
             quickReceiveCoordinator: imageReply,
             readClipboardForExplicitEntry: { reads += 1; return nil }, pasteboardChangeCount: { count })
         imageReopen.activate(); imageReopen.activate(); imageReopen.refresh()
+        for _ in 0..<20 where reads < 2 { await Task.yield() }
         #expect(imageReopen.quickReceivePresented && reads == 2)
         #expect(imageReply.sourceText.isEmpty)
         #expect(imageReply.requestID == nil && !imageReply.working)
@@ -1139,6 +1153,45 @@ import UIKit
         #expect(!UserInitiatedPasteControl.allowsReceivePayload(numberOfItems: 1, hasStrings: false, hasImages: true))
         #expect(!UserInitiatedPasteControl.allowsReceivePayload(numberOfItems: 1, hasStrings: true, hasImages: true))
         #expect(!UserInitiatedPasteControl.allowsReceivePayload(numberOfItems: 2, hasStrings: true, hasImages: false))
+    }
+
+    @Test func clipboardReadsDeferDuringLayoutTransitionAndSettleImmediatelyAfterward() async throws {
+        try Host.installObjectiveCGetter()
+        let host = Host(), local = try store()
+        defer { try? FileManager.default.removeItem(at: local.directory) }
+        host.text = "前后"; host.caret = 1
+        var transitioning = true
+        var reads = 0
+        var generation = 1
+        let model = StandaloneKeyboardCoordinator(
+            proxy: { host },
+            fullAccess: { true },
+            localStore: local,
+            readClipboardForExplicitEntry: { reads += 1; return "安全粘贴" },
+            pasteboardChangeCount: { generation },
+            isInLayoutTransition: { transitioning }
+        )
+        model.activate()
+        model.pasteText()
+        // Must not synchronously read UIPasteboard while a lifecycle/layout transition is active.
+        #expect(reads == 0 && host.writes == 0)
+        transitioning = false
+        model.notifyLayoutTransitionSettled()
+        #expect(reads == 1 && host.writes == 1 && host.text == "前安全粘贴后")
+
+        // Steady-state tap continues to respond synchronously.
+        generation += 1
+        model.pasteText()
+        #expect(reads == 2 && host.writes == 2 && host.text == "前安全粘贴安全粘贴后")
+
+        // Quick-receive clipboard read cancels cleanly if closed before layout settles.
+        transitioning = true
+        model.openQuickReceive()
+        #expect(model.quickReceivePresented && reads == 2)
+        model.selectSendToolbar()
+        transitioning = false
+        try await Task.sleep(for: .milliseconds(40))
+        #expect(!model.quickReceivePresented && reads == 2)
     }
 
     @Test func markedPinyinAppearsInTheHostAndCandidateCommitsOnlyOnce() throws {

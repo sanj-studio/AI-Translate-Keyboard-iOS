@@ -248,6 +248,8 @@ enum KeyboardReturnAction: Equatable {
     @ObservationIgnored private let fullAccessProvider: () -> Bool
     @ObservationIgnored private let readClipboardForExplicitEntry: () -> String?
     @ObservationIgnored private let pasteboardChangeCount: () -> Int?
+    @ObservationIgnored private let isInLayoutTransition: () -> Bool
+    @ObservationIgnored private var quickReceiveClipboardTask: Task<Void, Never>?
     @ObservationIgnored private let now: () -> Date
     @ObservationIgnored private let readSendSettings: () throws -> TranslationSettings
     @ObservationIgnored private let hasKeyboardCredential: (AIProviderID) -> Bool
@@ -293,6 +295,7 @@ enum KeyboardReturnAction: Equatable {
          userSelectedRecent _: @escaping () -> Void = {},
          userResumedRecent _: @escaping () -> Void = {},
          pasteboardChangeCount: @escaping () -> Int? = { nil },
+         isInLayoutTransition: @escaping () -> Bool = { false },
          recordToolbarPaste: @escaping (KeyboardToolbarPasteTrace) -> Void = KeyboardToolbarPasteTrace.record,
          recordLifecycleEvent: @escaping (KeyboardLifecycleEvent) -> Void = KeyboardLifecycleDiagnostics.record,
          now: @escaping () -> Date = { Date() },
@@ -305,6 +308,7 @@ enum KeyboardReturnAction: Equatable {
         self.nativeHostComposition = nativeHostComposition
         self.readClipboardForExplicitEntry = readClipboardForExplicitEntry
         self.pasteboardChangeCount = pasteboardChangeCount
+        self.isInLayoutTransition = isInLayoutTransition
         self.transientNoticeDuration = transientNoticeDuration
         self.recordToolbarPaste = recordToolbarPaste
         self.recordLifecycleEvent = recordLifecycleEvent
@@ -397,6 +401,7 @@ enum KeyboardReturnAction: Equatable {
 
     func receiveFromToolbar(_ strings: [String], epoch: UUID) {
         clearTransientNotice()
+        cancelQuickReceiveClipboardRead()
         let startedAt = DispatchTime.now()
         // Recheck UIKit immediately before the native callback can start a request.
         syncQuickReceiveScope(try? currentPoint())
@@ -419,7 +424,53 @@ enum KeyboardReturnAction: Equatable {
         try? local?.saveToolbarPreference(.init(receiveSelected: true,
                                                  pasteboardChangeCount: changeCount))
         quickReceivePresented = true
-        quickReceive.pasteOnExplicitEntry(translateImmediately: true, startedAt: startedAt, readText: readClipboardForExplicitEntry)
+        // Defer UIPasteboard read until after the SwiftUI panel transition
+        // commits so a system paste permission alert never blocks layout.
+        scheduleQuickReceiveClipboardRead(startedAt: startedAt)
+    }
+
+    private func cancelQuickReceiveClipboardRead() {
+        quickReceiveClipboardTask?.cancel()
+        quickReceiveClipboardTask = nil
+    }
+
+    private func scheduleQuickReceiveClipboardRead(startedAt: DispatchTime) {
+        cancelQuickReceiveClipboardRead()
+        let expectedPoint = quickReceivePoint
+        let expectedEpoch = quickReceive.nativePasteEpoch
+        let expectedDocumentID = lifecycle.activeDocumentID
+        quickReceiveClipboardTask = Task { @MainActor [weak self] in
+            // Yield past the enclosing UIKit lifecycle or SwiftUI state-change pass.
+            await Task.yield()
+            guard let self, !Task.isCancelled else { return }
+            if self.isInLayoutTransition() {
+                for _ in 0..<20 {
+                    do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
+                    guard !Task.isCancelled else { return }
+                    if !self.isInLayoutTransition() { break }
+                }
+            }
+            guard !Task.isCancelled,
+                  self.toolbarPasteActive,
+                  self.quickReceivePresented,
+                  self.canShowQuickReceive,
+                  self.quickReceive.active,
+                  self.quickReceivePoint == expectedPoint,
+                  self.lifecycle.activeDocumentID == expectedDocumentID,
+                  self.quickReceive.nativePasteEpoch == expectedEpoch else { return }
+            self.quickReceiveClipboardTask = nil
+            self.quickReceive.pasteOnExplicitEntry(
+                translateImmediately: true,
+                startedAt: startedAt,
+                readText: self.readClipboardForExplicitEntry
+            )
+        }
+    }
+
+    func notifyLayoutTransitionSettled() {
+        if let paste = pendingToolbarPaste, toolbarPasteTask != nil, !isInLayoutTransition() {
+            recheckToolbarPaste(paste.id)
+        }
     }
 
     /// Explicit top-toolbar selection only. Lifecycle/scope cleanup uses
@@ -437,6 +488,7 @@ enum KeyboardReturnAction: Equatable {
 
     func closeQuickReceive() {
         clearTransientNotice()
+        cancelQuickReceiveClipboardRead()
         quickReceivePresented = false
         speech.stopSpeakingIfMatching { $0.isReceive }
         quickReceive.resetForSessionChange()
@@ -638,8 +690,9 @@ enum KeyboardReturnAction: Equatable {
         // unsupported/image clipboard or failed read must not loop on refresh.
         try? local?.saveToolbarPreference(.init(receiveSelected: true,
                                                  pasteboardChangeCount: currentCount))
-        quickReceive.pasteOnExplicitEntry(translateImmediately: true,
-                                           readText: readClipboardForExplicitEntry)
+        // Never synchronously block activate()/viewWillAppear/viewWillLayoutSubviews
+        // with a UIPasteboard read that may trigger a system permission alert.
+        scheduleQuickReceiveClipboardRead(startedAt: .now())
     }
     private func restorePreferredInput() {
         let input = lifecycle.preferredInput.interaction
@@ -925,19 +978,37 @@ enum KeyboardReturnAction: Equatable {
         pendingToolbarPaste = paste
         if let issue { finishToolbarPaste(paste.id, issue); return }
 
-        // The first read may precede UIKit's caret callback after foregrounding.
-        // Keep the same tap alive only within its original recovery window.
-        if let point, pasteTargetIssue(point) == nil, point.snapshot.documentID == lifecycle.activeDocumentID {
+        // The first read may precede UIKit's caret callback after foregrounding,
+        // or overlap an active appearance/layout transition. Keep the same tap
+        // alive within its original recovery window while avoiding blocking layout.
+        if !isInLayoutTransition(),
+           let point, pasteTargetIssue(point) == nil, point.snapshot.documentID == lifecycle.activeDocumentID {
             completeToolbarPaste(paste.id, at: point)
         } else {
-            toolbarPasteTask = Task { @MainActor [weak self] in
+            scheduleToolbarPasteRecheck(for: paste)
+        }
+    }
+
+    private func scheduleToolbarPasteRecheck(for paste: ToolbarPaste) {
+        toolbarPasteTask?.cancel()
+        toolbarPasteTask = Task { @MainActor [weak self] in
+            if self?.isInLayoutTransition() == true {
+                for _ in 0..<12 {
+                    do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
+                    guard let self, self.pendingToolbarPaste?.id == paste.id else { return }
+                    if !self.isInLayoutTransition() {
+                        self.recheckToolbarPaste(paste.id)
+                        break
+                    }
+                }
+            } else {
                 do { try await Task.sleep(for: .milliseconds(55)) } catch { return }
                 self?.recheckToolbarPaste(paste.id)
-                guard self?.pendingToolbarPaste?.id == paste.id else { return }
-                let deadline = paste.started.advanced(by: Self.toolbarPasteRecoveryWindow)
-                do { try await ContinuousClock().sleep(until: deadline) } catch { return }
-                self?.expireToolbarPaste(paste.id)
             }
+            guard let self, self.pendingToolbarPaste?.id == paste.id else { return }
+            let deadline = paste.started.advanced(by: Self.toolbarPasteRecoveryWindow)
+            do { try await ContinuousClock().sleep(until: deadline) } catch { return }
+            self.expireToolbarPaste(paste.id)
         }
     }
 
@@ -968,6 +1039,7 @@ enum KeyboardReturnAction: Equatable {
         guard paste.started.duration(to: .now) <= Self.toolbarPasteRecoveryWindow else {
             finishToolbarPaste(id, .recheckExpired); return
         }
+        guard !isInLayoutTransition() else { return }
         let current = try? currentPoint()
         if let issue = toolbarPastePreflight(at: current) { finishToolbarPaste(id, issue); return }
         guard !paste.targetChanged else { finishToolbarPaste(id, .positionChanged); return }
@@ -1012,6 +1084,10 @@ enum KeyboardReturnAction: Equatable {
 
     private func completeToolbarPaste(_ id: UUID, at point: KeyboardInsertionPoint) {
         guard let paste = pendingToolbarPaste, paste.id == id else { return }
+        guard !isInLayoutTransition() else {
+            if toolbarPasteTask == nil { scheduleToolbarPasteRecheck(for: paste) }
+            return
+        }
         if let issue = toolbarPastePreflight(at: point) { finishToolbarPaste(id, issue); return }
         guard canEdit, lifecycle.activeDocumentID == point.snapshot.documentID else {
             finishToolbarPaste(id, .positionChanged); return
@@ -2513,6 +2589,7 @@ enum KeyboardReturnAction: Equatable {
     }
     func deactivate() {
         clearTransientNotice()
+        cancelQuickReceiveClipboardRead()
         pinyinReadbackToken = nil
         toolbarPasteActive = false
         if let paste = pendingToolbarPaste { finishToolbarPaste(paste.id, .inactive) }
@@ -2583,11 +2660,32 @@ enum KeyboardReturnAction: Equatable {
         persistRecent(newFlow: true)
         if let ticket = lifecycle.recentTicket,
            ticket.isValid(documentID: currentDocumentID, now: now()) {
-            recent.pasteOnExplicitEntry {
-                let text = readClipboardForExplicitEntry()
-                guard lifecycle.recentTicket?.id == ticket.id,
-                      ticket.isValid(documentID: currentDocumentID, now: now()) else { return nil }
-                return text
+            let performPaste = { [weak self] in
+                guard let self else { return }
+                self.recent.pasteOnExplicitEntry {
+                    let text = self.readClipboardForExplicitEntry()
+                    guard self.lifecycle.recentTicket?.id == ticket.id,
+                          ticket.isValid(documentID: self.currentDocumentID, now: self.now()) else { return nil }
+                    return text
+                }
+            }
+            if isInLayoutTransition() {
+                Task { @MainActor [weak self] in
+                    await Task.yield()
+                    guard let self else { return }
+                    if self.isInLayoutTransition() {
+                        for _ in 0..<20 {
+                            do { try await Task.sleep(for: .milliseconds(16)) } catch { return }
+                            if !self.isInLayoutTransition() { break }
+                        }
+                    }
+                    guard self.toolbarPasteActive, self.recentMode,
+                          self.lifecycle.recentTicket?.id == ticket.id,
+                          ticket.isValid(documentID: self.currentDocumentID, now: self.now()) else { return }
+                    performPaste()
+                }
+            } else {
+                performPaste()
             }
         }
     }

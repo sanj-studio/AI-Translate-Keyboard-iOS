@@ -4,10 +4,27 @@ enum KeyboardKeyGridMetrics {
     static let portraitHeight: Double = 304
     static let compactHeight: Double = 250
     static let compactThreshold: Double = 265
+    /// Upper bound for the inner keyboard panel (toolbar + candidate strip + 4 key rows).
+    /// Protects against transient OS container expansion (such as UIPasteboard alerts)
+    /// while preserving all standard portrait heights up to 312pt.
+    static let maxPanelHeight: Double = 312
+    /// Upper bound for a single key row height: (312 - (36 + 32 + 2 + 8)) / 4 = 58.5pt.
+    static let maxRowHeight: Double = 58.5
     static let horizontalInset: Double = 1
     static let rowCount = 4
     static let switcherWidth: Double = 44
     static let switcherLeadingInset: Double = 20
+
+    struct PanelVerticalLayout: Equatable, Sendable {
+        let panelHeight: Double
+        let compact: Bool
+        let toolbarHeight: Double
+        let candidateHeight: Double
+        let sectionGap: Double
+        let verticalPadding: Double
+        let keyAreaHeight: Double
+        let rowHeight: Double
+    }
 
     static func switcherHeight(compact: Bool) -> Double { compact ? 32 : 44 }
 
@@ -18,7 +35,46 @@ enum KeyboardKeyGridMetrics {
         return showsSwitcher ? max(portraitHeight, compactThreshold + switcherHeight(compact: false)) : portraitHeight
     }
 
-    static func rowHeight(keyArea: Double) -> Double { max(0, keyArea / Double(rowCount)) }
+    static func maxOuterHeight(compact: Bool, showsSwitcher: Bool) -> Double {
+        preferredHeight(compact: compact, showsSwitcher: showsSwitcher)
+    }
+
+    static func maxPanelHeight(compact: Bool, showsSwitcher: Bool) -> Double {
+        let switcher = showsSwitcher ? switcherHeight(compact: compact) : 0
+        return min(maxPanelHeight, max(0, preferredHeight(compact: compact, showsSwitcher: showsSwitcher) - switcher))
+    }
+
+    static func clampedPanelHeight(_ proposedHeight: Double) -> Double {
+        guard proposedHeight.isFinite else { return portraitHeight }
+        return min(max(0, proposedHeight), maxPanelHeight)
+    }
+
+    static func rowHeight(keyArea: Double) -> Double {
+        guard keyArea.isFinite else { return 0 }
+        return min(max(0, keyArea / Double(rowCount)), maxRowHeight)
+    }
+
+    static func panelVerticalLayout(containerHeight: Double) -> PanelVerticalLayout {
+        let panelHeight = clampedPanelHeight(containerHeight)
+        let compact = panelHeight < compactThreshold
+        let toolbarHeight: Double = compact ? 28 : 36
+        let candidateHeight = KeyboardLetterKeyLayout.candidateHeight(compact: compact)
+        let sectionGap: Double = 2
+        let verticalPadding: Double = compact ? 2 : 4
+        let reserved = toolbarHeight + candidateHeight + sectionGap + verticalPadding * 2
+        let keyAreaHeight = max(0, panelHeight - reserved)
+        let rowHeight = rowHeight(keyArea: keyAreaHeight)
+        return PanelVerticalLayout(
+            panelHeight: panelHeight,
+            compact: compact,
+            toolbarHeight: toolbarHeight,
+            candidateHeight: candidateHeight,
+            sectionGap: sectionGap,
+            verticalPadding: verticalPadding,
+            keyAreaHeight: keyAreaHeight,
+            rowHeight: rowHeight
+        )
+    }
 
     // Gaps are visual only. Neighboring keys still own every point in the grid.
     static func faceHorizontalInset(cell: Double) -> Double { min(3.75, cell * 0.12) }

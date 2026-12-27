@@ -17,8 +17,21 @@ import SwiftUI
     private var hostIsActive: Bool { hostLifecycle.hostIsActive }
     private var hasAttachedWindow: Bool { isViewLoaded && view.window != nil }
     private var keyboardHeight: NSLayoutConstraint?
+    private var keyboardMaxHeight: NSLayoutConstraint?
+    private var hostViewMaxHeight: NSLayoutConstraint?
     private var inputModeButton: UIButton?
     private var inputModeButtonHeight: NSLayoutConstraint?
+    private var isInLayoutPass = false
+    private var appearingTransitionDeadline: ContinuousClock.Instant?
+    private var isInLayoutTransition: Bool {
+        if isInLayoutPass { return true }
+        guard let deadline = appearingTransitionDeadline else { return false }
+        if ContinuousClock.now >= deadline {
+            appearingTransitionDeadline = nil
+            return false
+        }
+        return true
+    }
 
     override func loadView() {
         let keyboardView = ObservingInputView(frame: .zero, inputViewStyle: .keyboard)
@@ -37,7 +50,9 @@ import SwiftUI
             return self.textDocumentProxy
         }, fullAccess: { [weak self] in self?.hasFullAccess ?? false }, nativeHostComposition: true, readClipboardForExplicitEntry: {
             ExplicitRecentPaste.read(from: .general)
-        }, pasteboardChangeCount: { UIPasteboard.general.changeCount })
+        }, pasteboardChangeCount: { UIPasteboard.general.changeCount }, isInLayoutTransition: { [weak self] in
+            self?.isInLayoutTransition ?? false
+        })
         NotificationCenter.default.addObserver(self, selector: #selector(hostDidEnterBackground(_:)),
                                               name: .NSExtensionHostDidEnterBackground, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(hostWillEnterForeground(_:)),
@@ -50,6 +65,7 @@ import SwiftUI
         addChild(host); view.addSubview(host.view); host.didMove(toParent: self)
         host.view.translatesAutoresizingMaskIntoConstraints = false
         host.view.backgroundColor = .clear
+        host.view.clipsToBounds = true
         host.view.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         host.view.setContentHuggingPriority(.defaultLow, for: .vertical)
         view.backgroundColor = .secondarySystemBackground
@@ -62,19 +78,31 @@ import SwiftUI
         view.addSubview(globe); globe.translatesAutoresizingMaskIntoConstraints = false
         inputModeButton = globe
 
-        // Width always belongs to iOS. This is a preference, not an override of
-        // system-required geometry; the panel uses the height actually assigned.
+        // Width always belongs to iOS. Keep outer height strongly preferred (999)
+        // so it yields cleanly to any required OS encapsulated constraint while
+        // preventing host.view from stretching if a system alert expands the window.
         let height = view.heightAnchor.constraint(equalToConstant: KeyboardKeyGridMetrics.portraitHeight)
-        height.priority = .defaultHigh
+        height.priority = UILayoutPriority(999)
         keyboardHeight = height
+        let maxHeight = view.heightAnchor.constraint(lessThanOrEqualToConstant: KeyboardKeyGridMetrics.portraitHeight)
+        maxHeight.priority = UILayoutPriority(999)
+        keyboardMaxHeight = maxHeight
+        let hostMaxHeight = host.view.heightAnchor.constraint(lessThanOrEqualToConstant: KeyboardKeyGridMetrics.portraitHeight)
+        hostMaxHeight.priority = .required
+        hostViewMaxHeight = hostMaxHeight
+        let hostBottomPreferred = host.view.bottomAnchor.constraint(equalTo: globe.topAnchor)
+        hostBottomPreferred.priority = .defaultHigh
         let globeHeight = globe.heightAnchor.constraint(equalToConstant: 0)
         inputModeButtonHeight = globeHeight
         NSLayoutConstraint.activate([
             height,
+            maxHeight,
+            hostMaxHeight,
             host.view.topAnchor.constraint(equalTo: view.topAnchor),
             host.view.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
             host.view.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
-            host.view.bottomAnchor.constraint(equalTo: globe.topAnchor),
+            host.view.bottomAnchor.constraint(lessThanOrEqualTo: globe.topAnchor),
+            hostBottomPreferred,
             globe.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: KeyboardKeyGridMetrics.switcherLeadingInset),
             globe.trailingAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.trailingAnchor),
             globe.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
@@ -85,6 +113,8 @@ import SwiftUI
     }
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        appearingTransitionDeadline = ContinuousClock.now.advanced(by: .milliseconds(200))
+        updateKeyboardGeometry()
         _ = applyLifecycleTransition { $0.viewWillAppear() }
     }
     private func startRefreshTimer() {
@@ -120,11 +150,15 @@ import SwiftUI
     }
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        appearingTransitionDeadline = nil
+        updateKeyboardGeometry()
         // The window may only be attached after viewWillAppear. Restore now,
         // while the proxy closure can establish a current host identity.
         _ = applyLifecycleTransition { $0.viewDidAppear() }
+        standalone?.notifyLayoutTransitionSettled()
     }
     override func viewWillDisappear(_ animated: Bool) {
+        appearingTransitionDeadline = nil
         standalone?.stopSpeaking()
         // Invalidate proxy availability before cancellation/persistence and before
         // UIKit removes the extension's window; queued keys cannot edit a host.
@@ -132,6 +166,7 @@ import SwiftUI
         super.viewWillDisappear(animated)
     }
     override func viewDidDisappear(_ animated: Bool) {
+        appearingTransitionDeadline = nil
         super.viewDidDisappear(animated)
         _ = applyLifecycleTransition { $0.viewDidDisappear() }
     }
@@ -160,11 +195,15 @@ import SwiftUI
         if effect.forwardHostCallback { standalone?.hostChanged(selectionChanged: true) }
     }
     override func viewWillLayoutSubviews() {
+        isInLayoutPass = true
+        defer { isInLayoutPass = false }
         super.viewWillLayoutSubviews()
         handleWindowAttachmentIfNeeded()
         updateKeyboardGeometry()
     }
     override func viewSafeAreaInsetsDidChange() {
+        isInLayoutPass = true
+        defer { isInLayoutPass = false }
         super.viewSafeAreaInsetsDidChange()
         updateKeyboardGeometry()
     }
@@ -217,12 +256,20 @@ import SwiftUI
             view.window?.windowScene?.interfaceOrientation.isLandscape == true
         let needsOwnSwitcher = needsInputModeSwitchKey
         let preferredHeight: CGFloat = KeyboardKeyGridMetrics.preferredHeight(compact: compact, showsSwitcher: needsOwnSwitcher)
+        let maxOuterHeight: CGFloat = KeyboardKeyGridMetrics.maxOuterHeight(compact: compact, showsSwitcher: needsOwnSwitcher)
+        let switcherHeight: CGFloat = needsOwnSwitcher ? KeyboardKeyGridMetrics.switcherHeight(compact: compact) : 0
+        let maxHostHeight: CGFloat = KeyboardKeyGridMetrics.maxPanelHeight(compact: compact, showsSwitcher: needsOwnSwitcher)
         if keyboardHeight?.constant != preferredHeight { keyboardHeight?.constant = preferredHeight }
+        if keyboardMaxHeight?.constant != maxOuterHeight { keyboardMaxHeight?.constant = maxOuterHeight }
+        if hostViewMaxHeight?.constant != maxHostHeight { hostViewMaxHeight?.constant = maxHostHeight }
+        let targetPreferredSize = CGSize(width: 0, height: preferredHeight)
+        if preferredContentSize != targetPreferredSize {
+            preferredContentSize = targetPreferredSize
+        }
         inputModeButton?.isHidden = !needsOwnSwitcher
         inputModeButton?.accessibilityElementsHidden = !needsOwnSwitcher
         inputModeButton?.setPreferredSymbolConfiguration(
             UIImage.SymbolConfiguration(pointSize: compact ? 19 : 25, weight: .regular), forImageIn: .normal)
-        let switcherHeight: CGFloat = needsOwnSwitcher ? KeyboardKeyGridMetrics.switcherHeight(compact: compact) : 0
         if inputModeButtonHeight?.constant != switcherHeight { inputModeButtonHeight?.constant = switcherHeight }
     }
     private func refresh() { standalone?.refresh() }

@@ -141,8 +141,47 @@ struct KeyboardLetterKeyLayoutTests {
             let outer = KeyboardKeyGridMetrics.preferredHeight(compact: compact, showsSwitcher: true)
             let panel = outer - KeyboardKeyGridMetrics.switcherHeight(compact: compact)
             #expect((panel < KeyboardKeyGridMetrics.compactThreshold) == compact)
+            #expect(KeyboardKeyGridMetrics.maxOuterHeight(compact: compact, showsSwitcher: true) == outer)
+            #expect(KeyboardKeyGridMetrics.maxPanelHeight(compact: compact, showsSwitcher: true) == panel)
         }
         #expect(KeyboardKeyGridMetrics.switcherWidth >= 44)
+    }
+
+    @Test func extremeContainerHeightsClampPanelAndKeyRowHeightsWithinNormalRange() {
+        // Normal portrait and compact heights remain exact.
+        let portrait = KeyboardKeyGridMetrics.panelVerticalLayout(containerHeight: KeyboardKeyGridMetrics.portraitHeight)
+        #expect(portrait.panelHeight == 304 && !portrait.compact && portrait.rowHeight == 56.5)
+
+        let componentPortrait = KeyboardKeyGridMetrics.panelVerticalLayout(containerHeight: 308)
+        #expect(componentPortrait.panelHeight == 308 && !componentPortrait.compact && componentPortrait.rowHeight == 57.5)
+
+        let landscape = KeyboardKeyGridMetrics.panelVerticalLayout(containerHeight: KeyboardKeyGridMetrics.compactHeight)
+        #expect(landscape.panelHeight == 250 && landscape.compact && landscape.rowHeight == 47)
+
+        // Simulated OS overlay / UIPasteboard alert transient container expansion (e.g. 850pt).
+        for extreme in [520.0, 680.0, 850.0, 1200.0] {
+            let clamped = KeyboardKeyGridMetrics.clampedPanelHeight(extreme)
+            #expect(clamped == KeyboardKeyGridMetrics.maxPanelHeight)
+            let layout = KeyboardKeyGridMetrics.panelVerticalLayout(containerHeight: extreme)
+            #expect(layout.panelHeight == KeyboardKeyGridMetrics.maxPanelHeight)
+            #expect(!layout.compact)
+            #expect(layout.rowHeight == KeyboardKeyGridMetrics.maxRowHeight)
+            #expect((45.0...60.0).contains(layout.rowHeight))
+            #expect(layout.keyAreaHeight <= KeyboardKeyGridMetrics.maxPanelHeight)
+            #expect(abs(layout.rowHeight * Double(KeyboardKeyGridMetrics.rowCount) - layout.keyAreaHeight) < 0.001)
+        }
+
+        // Direct rowHeight(keyArea:) cap prevents stretched keys even if called with raw inflated keyArea.
+        #expect(KeyboardKeyGridMetrics.rowHeight(keyArea: 772) == KeyboardKeyGridMetrics.maxRowHeight)
+        #expect(KeyboardKeyGridMetrics.rowHeight(keyArea: 900) <= 60)
+        #expect(KeyboardKeyGridMetrics.rowHeight(keyArea: -50) == 0)
+        #expect(KeyboardKeyGridMetrics.rowHeight(keyArea: .nan) == 0)
+        #expect(KeyboardKeyGridMetrics.rowHeight(keyArea: .infinity) == 0)
+
+        // Non-finite or negative proposed heights safely normalize.
+        #expect(KeyboardKeyGridMetrics.clampedPanelHeight(-20) == 0)
+        #expect(KeyboardKeyGridMetrics.clampedPanelHeight(.nan) == KeyboardKeyGridMetrics.portraitHeight)
+        #expect(KeyboardKeyGridMetrics.clampedPanelHeight(.infinity) == KeyboardKeyGridMetrics.portraitHeight)
     }
 
     @Test func alphabeticEdgeFacesAreNarrowerAndMirrorWithoutReducingHitAreas() {
