@@ -72,7 +72,7 @@ import XCTest
         XCTAssertTrue(previewEmoji.waitForExistence(timeout: 3))
     }
 
-    func testKeyboardSettingsTabLayoutLanguagesCacheAndDiagnostics() {
+    func testKeyboardSettingsTabLayoutLanguagesAndCacheWithoutDiagnostics() {
         app.launch()
         dismissKnownContainerWarning()
 
@@ -91,14 +91,13 @@ import XCTest
         XCTAssertTrue(visible("keyboard.phraseCacheCount").exists)
         XCTAssertTrue(visible("keyboard.clearPhraseCache").exists)
 
-        let diagnostics = visible("keyboard.diagnostics")
-        diagnostics.tap()
-        XCTAssertTrue(app.navigationBars["脱敏诊断日志"].waitForExistence(timeout: 5))
-        XCTAssertTrue(element("diagnostics.gemini").waitForExistence(timeout: 3))
-        XCTAssertTrue(element("settings.openAIDiagnostics").exists)
+        // Diagnostics & Troubleshooting lives in AI Settings, not Keyboard Settings
+        XCTAssertFalse(element("keyboard.diagnostics").exists)
+        XCTAssertFalse(element("ai.diagnostics").exists)
+        XCTAssertFalse(app.staticTexts["诊断与排障"].exists)
     }
 
-    func testAISettingsTabGeminiGuideEngineSwitchingAndPrivacyLinks() {
+    func testAISettingsTabGeminiGuideEngineSwitchingDiagnosticsAndPrivacyLinks() {
         app.launch()
         dismissKnownContainerWarning()
 
@@ -141,9 +140,20 @@ import XCTest
         XCTAssertTrue(visible("settings.localLanguages").exists)
         XCTAssertTrue(visible("ai.testConnection").exists)
 
+        // Diagnostics & Troubleshooting section below Connection Verification and above Privacy & Data
+        let diagnostics = visible("ai.diagnostics")
+        XCTAssertTrue(diagnostics.exists)
+
         // Bottom Privacy & Data section with policy & support links
         XCTAssertTrue(visible("ai.privacyPolicy").exists)
         XCTAssertTrue(visible("ai.supportLink").exists)
+
+        // Open Diagnostics & Troubleshooting from AI Settings
+        let diagnosticsLink = visible("ai.diagnostics")
+        diagnosticsLink.tap()
+        XCTAssertTrue(app.navigationBars["脱敏诊断日志"].waitForExistence(timeout: 5))
+        XCTAssertTrue(element("diagnostics.gemini").waitForExistence(timeout: 3))
+        XCTAssertTrue(element("settings.openAIDiagnostics").exists)
     }
 
     private func element(_ id: String) -> XCUIElement {

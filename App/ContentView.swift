@@ -361,19 +361,6 @@ struct KeyboardSettingsView: View {
                 } footer: {
                     Text("词频学习记录与短语翻译缓存仅保存在本机。清理后不会影响已保存的语言设置或 API Key。")
                 }
-
-                Section {
-                    NavigationLink {
-                        DiagnosticsHubView()
-                    } label: {
-                        Label("脱敏诊断日志", systemImage: "doc.text.magnifyingglass")
-                    }
-                    .accessibilityIdentifier("keyboard.diagnostics")
-                } header: {
-                    Text("诊断与排障")
-                } footer: {
-                    Text("诊断日志仅记录脱敏后的耗时、网络阶段与状态码，不包含聊天原文或 API Key。")
-                }
             }
             .navigationTitle("键盘设置")
             .onAppear { reloadLocalState() }
@@ -615,6 +602,19 @@ struct AISettingsView: View {
                     } else {
                         Text("测试连接会发送一条极短示例文本验证当前引擎与 Key 是否可用，仅消耗极少量服务商额度。")
                     }
+                }
+
+                Section {
+                    NavigationLink {
+                        DiagnosticsHubView()
+                    } label: {
+                        Label("脱敏诊断日志", systemImage: "doc.text.magnifyingglass")
+                    }
+                    .accessibilityIdentifier("ai.diagnostics")
+                } header: {
+                    Text("诊断与排障")
+                } footer: {
+                    Text("诊断日志仅记录脱敏后的耗时、网络阶段与状态码，不包含聊天原文或 API Key。")
                 }
 
                 Section {
