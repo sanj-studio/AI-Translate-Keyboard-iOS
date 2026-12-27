@@ -966,7 +966,7 @@ import UIKit
 
         #expect(host.text == expected && host.writes == 1 && host.deletes == 0)
         #expect(model.hostPendingInput == nil && model.state == .hostEditing)
-        #expect(model.notice.contains("受限回读仅确认末尾"))
+        #expect(model.notice.isEmpty)
         // The bounded observation must not leave the keyboard blocked. Return
         // to a full readback only to prove the next ordinary key still uses its
         // unchanged exact-verification path.
@@ -978,24 +978,207 @@ import UIKit
         #expect(host.writes == 2 && host.text == expectedAfterTyping && model.hostPendingInput == nil)
     }
 
-    @Test func rejectedOrDocumentChangedLongPasteStaysRecoverableWithoutAnAutomaticSecondWrite() throws {
+    @Test func unverifiedLongToolbarPasteNeverLocksKeyboardOrIssuesAutomaticSecondWrite() throws {
         try Host.installObjectiveCGetter()
-        let pasted = String(repeating: "失败路径中文多行🙂。\n", count: 160) + "最后一行：仍需人工核对。"
+        let pasted = String(repeating: "失败路径中文多行🙂。\n", count: 160) + "最后一行：不锁死键盘。"
         for mode in ["rejected", "changedDocument"] {
             let host = Host(), local = try store()
             defer { try? FileManager.default.removeItem(at: local.directory) }
             host.text = "原聊天内容"; host.caret = host.text.count; host.contextLimit = 96
             if mode == "rejected" { host.acceptsWrites = false }
             else { host.changesDocumentOnWrite = true }
+            var traces: [KeyboardToolbarPasteTrace] = []
             let model = StandaloneKeyboardCoordinator(proxy: { host }, fullAccess: { true }, localStore: local,
-                readClipboardForExplicitEntry: { pasted })
+                readClipboardForExplicitEntry: { pasted }, recordToolbarPaste: { traces.append($0) })
             model.activate(); model.pasteText()
-            let pending = try #require(model.hostPendingInput)
-            #expect(pending.text == pasted && pending.invoked)
+            #expect(model.hostPendingInput == nil && model.activeHostPendingInput == nil)
+            #expect(model.notice.isEmpty)
             #expect(host.writes == 1 && host.deletes == 0)
+            #expect(traces.map(\.outcome) == [.writeUnverified])
+            host.acceptsWrites = true
+            host.changesDocumentOnWrite = false
+            host.contextLimit = nil
             model.type("！")
-            #expect(host.writes == 1 && host.deletes == 0)
+            #expect(host.writes == 2 && host.deletes == 0 && model.hostPendingInput == nil)
         }
+    }
+
+    @Test func repeatedSingleLineAndDelayedLongToolbarPasteNeverLocksKeyboard() throws {
+        try Host.installObjectiveCGetter()
+        // 1. Repeatedly pasting the exact same long multiline text causes
+        // boundedTail on the first paste and unknown readback on subsequent
+        // pastes (because the previous tail already matches). Keyboard must
+        // never lock into hostPendingInput.
+        do {
+            let host = Host(), local = try store()
+            defer { try? FileManager.default.removeItem(at: local.directory) }
+            let pasted = String(repeating: "重复粘贴长段中文聊天，包含标点和🙂。\n", count: 90) +
+                "末尾标识：重复粘贴测试-END-01。"
+            host.text = "前缀"; host.caret = host.text.count; host.contextLimit = 96
+            var traces: [KeyboardToolbarPasteTrace] = []
+            let model = StandaloneKeyboardCoordinator(proxy: { host }, fullAccess: { true }, localStore: local,
+                readClipboardForExplicitEntry: { pasted }, recordToolbarPaste: { traces.append($0) })
+            model.activate()
+
+            model.pasteText()
+            model.pasteText()
+            model.pasteText()
+
+            #expect(host.writes == 3 && host.deletes == 0)
+            #expect(host.text == "前缀" + pasted + pasted + pasted)
+            #expect(model.hostPendingInput == nil && model.activeHostPendingInput == nil)
+            #expect(model.notice.isEmpty)
+            #expect(traces.map(\.outcome) == [.inserted, .writeUnverified, .writeUnverified])
+            #expect(model.canTranslate)
+
+            model.openQuickReceive()
+            #expect(model.quickReceivePresented)
+            model.selectSendToolbar()
+            #expect(!model.quickReceivePresented)
+
+            host.contextLimit = nil
+            model.type("！")
+            #expect(host.writes == 4 && host.text.hasSuffix("！") && model.hostPendingInput == nil)
+        }
+
+        // 2. Single-line long text (no newlines) and async delayed readback
+        // both return .unknown readback and must stay unlocked and silent.
+        for mode in ["singleLine", "asyncDelayed"] {
+            let host = Host(), local = try store()
+            defer { try? FileManager.default.removeItem(at: local.directory) }
+            let pasted = mode == "singleLine"
+                ? String(repeating: "无换行长文本内容测试🙂", count: 160)
+                : (String(repeating: "异步延迟回读多行测试🙂。\n", count: 110) + "末尾异步测试。")
+            host.text = "开场"; host.caret = host.text.count; host.contextLimit = 96
+            if mode == "asyncDelayed" { host.delayedPostWriteContextReads = 4 }
+            var traces: [KeyboardToolbarPasteTrace] = []
+            let model = StandaloneKeyboardCoordinator(proxy: { host }, fullAccess: { true }, localStore: local,
+                readClipboardForExplicitEntry: { pasted }, recordToolbarPaste: { traces.append($0) })
+            model.activate()
+            model.pasteText()
+
+            #expect(host.writes == 1 && host.deletes == 0 && host.text == "开场" + pasted)
+            #expect(model.hostPendingInput == nil && model.activeHostPendingInput == nil)
+            #expect(model.notice.isEmpty)
+            #expect(traces.map(\.outcome) == [.writeUnverified])
+            #expect(model.canTranslate)
+            model.pasteText()
+            #expect(host.writes == 2 && model.hostPendingInput == nil && model.notice.isEmpty)
+        }
+    }
+
+    @Test func toolbarPasteFailureNoticeAutoDismissesWhileSuccessStaysSilent() async throws {
+        try Host.installObjectiveCGetter()
+        let host = Host(), local = try store()
+        defer { try? FileManager.default.removeItem(at: local.directory) }
+        var clipboard: String? = nil
+        var permitted = true
+        let model = StandaloneKeyboardCoordinator(
+            proxy: { host },
+            fullAccess: { permitted },
+            localStore: local,
+            readClipboardForExplicitEntry: { clipboard },
+            transientNoticeDuration: .milliseconds(60)
+        )
+        model.activate()
+
+        // Empty clipboard / denied paste shows a brief notice that auto-dismisses.
+        model.pasteText()
+        #expect(model.notice == "没有可粘贴的文字，或未允许粘贴。")
+        try await Task.sleep(for: .milliseconds(140))
+        #expect(model.notice.isEmpty)
+
+        // Missing Full Access also auto-dismisses.
+        permitted = false
+        model.pasteText()
+        #expect(model.notice == "请先允许键盘完全访问，再粘贴。")
+        try await Task.sleep(for: .milliseconds(140))
+        #expect(model.notice.isEmpty)
+
+        // Successful exact and boundedTail pastes stay completely silent.
+        permitted = true
+        clipboard = "短粘贴"
+        model.pasteText()
+        #expect(host.text == "短粘贴" && model.notice.isEmpty && model.hostPendingInput == nil)
+
+        host.contextLimit = 96
+        let longText = String(repeating: "静默长粘贴多行测试。\n", count: 120) + "静默末尾确认。"
+        clipboard = longText
+        model.pasteText()
+        #expect(host.text == "短粘贴" + longText && model.notice.isEmpty && model.hostPendingInput == nil)
+        #expect(!model.notice.contains("受限回读") && !model.notice.contains("已尝试粘贴"))
+    }
+
+    @Test func hostPendingReviewAllowsReceiveDoesNotCrossLockDocumentsAndRetryPreservesFlags() throws {
+        try Host.installObjectiveCGetter()
+        let first = Host(), second = Host(), local = try store()
+        defer { try? FileManager.default.removeItem(at: local.directory) }
+        first.text = "框A"; second.text = "框B"
+        var current = first
+        var clipboard = "粘贴到框B"
+        let model = StandaloneKeyboardCoordinator(
+            proxy: { current },
+            fullAccess: { true },
+            localStore: local,
+            readClipboardForExplicitEntry: { clipboard }
+        )
+        model.activate()
+        model.toggleEnglish()
+
+        // Non-toolbar write rejected in field A enters hostPendingInput for field A.
+        first.acceptsWrites = false
+        model.type("X")
+        let pendingA = try #require(model.hostPendingInput)
+        #expect(pendingA.documentID == first.rawIdentifier as? UUID)
+        #expect(model.activeHostPendingInput == pendingA)
+
+        // Read-only 接收翻译 remains available even while field A awaits review.
+        model.openQuickReceive()
+        #expect(model.quickReceivePresented)
+        model.selectSendToolbar()
+        #expect(!model.quickReceivePresented && model.activeHostPendingInput == pendingA)
+
+        // Switching to field B (different documentID) must not cross-lock field B.
+        current = second
+        model.hostChanged(selectionChanged: true)
+        #expect(model.activeHostPendingInput == nil && !model.hasActiveHostPendingInput)
+        #expect(model.canTranslate)
+        model.type("Y")
+        #expect(second.text == "框BY" && second.writes == 1)
+        model.pasteText()
+        #expect(second.text == "框BY粘贴到框B" && second.writes == 2)
+        // Field A's pending review is preserved when returning to field A.
+        current = first
+        model.hostChanged(selectionChanged: true)
+        #expect(model.activeHostPendingInput == pendingA)
+        model.acknowledgeHostInput(wasInserted: true, token: pendingA.token)
+        #expect(model.hostPendingInput == nil)
+
+        // retryHostInput preserves isExplicitToolbarPaste so retrying a bounded
+        // long paste writes once and never re-enters a hostPendingInput loop.
+        let longPaste = String(repeating: "重试保留标志长文本🙂。\n", count: 120) + "重试末尾验证。"
+        first.acceptsWrites = true
+        first.contextLimit = 96
+        let docID = try #require(UIKitHostDocument.identifier(of: first))
+        let persisted = SavedHostInput(text: longPaste, documentID: docID, invoked: false, isExplicitToolbarPaste: true)
+        try local.save(.init(buffer: .init(), pinyin: nil, englishMode: true,
+                             interactionState: .hostEditing, hostDocumentID: docID,
+                             hostPendingInput: persisted))
+        let reopened = StandaloneKeyboardCoordinator(proxy: { first }, fullAccess: { true }, localStore: local,
+            readClipboardForExplicitEntry: { clipboard })
+        reopened.activate()
+        let recovered = try #require(reopened.hostPendingInput)
+        #expect(recovered.isExplicitToolbarPaste == true && !recovered.invoked)
+        let writesBefore = first.writes
+        reopened.retryHostInput(token: recovered.token)
+        #expect(first.writes == writesBefore + 1)
+        #expect(reopened.hostPendingInput == nil && reopened.activeHostPendingInput == nil)
+        #expect(try local.load()?.hostPendingInput == nil)
+        #expect(reopened.notice.isEmpty)
+        // Even a repeated paste with identical text right after retry does not loop.
+        clipboard = longPaste
+        reopened.pasteText()
+        #expect(first.writes == writesBefore + 2 && reopened.hostPendingInput == nil && reopened.notice.isEmpty)
     }
 
     @Test func plainPasteRespectsFullAccessAndTheOriginalDocument() throws {

@@ -15,8 +15,11 @@ public struct SavedHostInput: Codable, Equatable, Sendable {
     public var token: UUID
     public var invoked: Bool
     var pinyinSelection: PinyinLearningSelection?
-    public init(text: String, documentID: UUID?, token: UUID = UUID(), invoked: Bool = false) {
+    var isExplicitToolbarPaste: Bool?
+    public init(text: String, documentID: UUID?, token: UUID = UUID(), invoked: Bool = false,
+                isExplicitToolbarPaste: Bool? = nil) {
         self.text = text; self.documentID = documentID; self.token = token; self.invoked = invoked
+        self.isExplicitToolbarPaste = isExplicitToolbarPaste == true ? true : nil
     }
 }
 

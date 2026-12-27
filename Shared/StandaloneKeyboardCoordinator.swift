@@ -101,6 +101,21 @@ enum KeyboardReturnAction: Equatable {
     private var hostMarkPresented = false
     var hostComposition = ""
     var hostPendingInput: SavedHostInput?
+    /// Pending host review that applies to the currently focused document.
+    /// A pending review belonging to a different known `documentID` never locks
+    /// unrelated input fields.
+    var activeHostPendingInput: SavedHostInput? {
+        guard let pending = hostPendingInput else { return nil }
+        let trackedDocumentID = lifecycle.activeDocumentID
+        let activeDocID = currentDocumentID ?? trackedDocumentID
+        if let pendingDocID = pending.documentID,
+           let activeDocID,
+           pendingDocID != activeDocID {
+            return nil
+        }
+        return pending
+    }
+    var hasActiveHostPendingInput: Bool { activeHostPendingInput != nil }
     @ObservationIgnored private var pinyinReadbackToken: UUID?
     private(set) var temporaryHostDocumentID: UUID?
     private var hostReturnKeyType: UIReturnKeyType?
@@ -392,7 +407,7 @@ enum KeyboardReturnAction: Equatable {
 
     private var canShowQuickReceive: Bool {
         state == .hostEditing && !recentMode && !inlineWorking && !languagePicker && temporaryHostDocumentID == nil &&
-        hostPendingInput == nil && !draftConflict && !draft.hasUnverifiedInsertion
+        !draftConflict && !draft.hasUnverifiedInsertion
     }
 
     private func syncQuickReceiveScope(_ point: KeyboardInsertionPoint?) {
@@ -923,7 +938,7 @@ enum KeyboardReturnAction: Equatable {
         if recentMode { return .recentMode }
         if draftConflict { return .draftConflict }
         if draft.hasUnverifiedInsertion { return .unverifiedDraftInsertion }
-        if hostPendingInput != nil { return .hostPendingInput }
+        if hasActiveHostPendingInput { return .hostPendingInput }
         if state != .aiComposing && state != .hostEditing { return .unsupportedInteractionState }
         if temporaryHostDocumentID != nil && currentDocumentID != temporaryHostDocumentID { return .temporaryHostMismatch }
         guard let p = proxy() else { return .proxyUnavailable }
@@ -945,7 +960,7 @@ enum KeyboardReturnAction: Equatable {
         ))
     }
     private var canEdit: Bool {
-        !recentMode && !draftConflict && !draft.hasUnverifiedInsertion && hostPendingInput == nil &&
+        !recentMode && !draftConflict && !draft.hasUnverifiedInsertion && !hasActiveHostPendingInput &&
         (state == .aiComposing || state == .hostEditing) &&
         (temporaryHostDocumentID == nil || currentDocumentID == temporaryHostDocumentID)
     }
@@ -1034,7 +1049,7 @@ enum KeyboardReturnAction: Equatable {
 
     private func toolbarPastePreflight(at point: KeyboardInsertionPoint?) -> KeyboardToolbarPasteTrace.Outcome? {
         guard toolbarPasteActive else { return .inactive }
-        guard !recentMode, !draftConflict, !draft.hasUnverifiedInsertion, hostPendingInput == nil,
+        guard !recentMode, !draftConflict, !draft.hasUnverifiedInsertion, !hasActiveHostPendingInput,
               state == .aiComposing || state == .hostEditing,
               !inlineWorking, !quickReceivePresented, !languagePicker else { return .blockedEditingState }
         guard compositionScope(at: point) != .currentOrUnverified else { return .composing }
@@ -1141,9 +1156,15 @@ enum KeyboardReturnAction: Equatable {
             guard paste.clipboardVersion == pasteboardChangeCount() else {
                 finishToolbarPaste(id, .clipboardChanged, clipboardChanged: true); return
             }
-            let inserted = try commitHostText(text, expectedPoint: point, isExplicitToolbarPaste: true)
+            let outcome = try commitHostTextOutcome(text, expectedPoint: point, isExplicitToolbarPaste: true)
             page = 0; updateCandidates()
-            finishToolbarPaste(id, inserted ? .inserted : (hostPendingInput == nil ? .positionChanged : .writeUnverified))
+            let traceOutcome: KeyboardToolbarPasteTrace.Outcome
+            switch outcome {
+            case .confirmed: traceOutcome = .inserted
+            case .unverifiedWrite: traceOutcome = .writeUnverified
+            case .abortedBeforeWrite: traceOutcome = .positionChanged
+            }
+            finishToolbarPaste(id, traceOutcome)
         } catch {
             finishToolbarPaste(id, .localWriteFailed)
         }
@@ -2012,7 +2033,7 @@ enum KeyboardReturnAction: Equatable {
             hostComposition = ""; engine?.reset()
             do { try commitHostText(spelling, anchor: anchor) }
             catch {
-                if hostPendingInput == nil {
+                if !hasActiveHostPendingInput {
                     hostComposition = priorComposition
                     if let previousEngine { try? engine?.restore(previousEngine) }
                 }
@@ -2045,7 +2066,7 @@ enum KeyboardReturnAction: Equatable {
             updateCandidates()
             notice = ""
         } catch {
-            if !consumedHostSpelling && hostPendingInput == nil {
+            if !consumedHostSpelling && !hasActiveHostPendingInput {
                 draft = beforeDraft; hostComposition = beforeHost; english = beforeEnglish
                 if let beforeEngine { try? engine?.restore(beforeEngine) }
             }
@@ -2169,7 +2190,7 @@ enum KeyboardReturnAction: Equatable {
         semanticEmojiOffer = nil
         syncQuickReceiveScope(nil)
         do {
-            guard hostPendingInput == nil else { throw TranslationFailure.unavailable("请先核对待写文字。") }
+            guard !hasActiveHostPendingInput else { throw TranslationFailure.unavailable("请先核对待写文字。") }
             try clearHostMark()
             var next = interaction
             try next.beginAIComposition()
@@ -2276,24 +2297,39 @@ enum KeyboardReturnAction: Equatable {
             throw error
         }
     }
+    private enum HostWriteOutcome {
+        case confirmed
+        case unverifiedWrite
+        case abortedBeforeWrite
+    }
+
     @discardableResult private func commitHostText(_ text: String, anchor: HostEditingAnchor? = nil,
                                                     expectedPoint: KeyboardInsertionPoint? = nil,
                                                     isExplicitToolbarPaste: Bool = false,
                                                     pinyinSelection: PinyinLearningSelection? = nil) throws -> Bool {
+        try commitHostTextOutcome(text, anchor: anchor, expectedPoint: expectedPoint,
+                                  isExplicitToolbarPaste: isExplicitToolbarPaste,
+                                  pinyinSelection: pinyinSelection) == .confirmed
+    }
+
+    private func commitHostTextOutcome(_ text: String, anchor: HostEditingAnchor? = nil,
+                                       expectedPoint: KeyboardInsertionPoint? = nil,
+                                       isExplicitToolbarPaste: Bool = false,
+                                       pinyinSelection: PinyinLearningSelection? = nil) throws -> HostWriteOutcome {
         guard state == .hostEditing else { throw TranslationFailure.unavailable("请先选择直接输入。") }
         semanticEmojiOffer = nil
         // A paste targets the verified current editor. Keep another editor's
         // unfinished spelling and mark attached to their original owner.
         if isExplicitToolbarPaste, compositionScope(at: expectedPoint) == .otherDocument {
-            return try writeExplicitHostText(text, anchor: anchor, expectedPoint: expectedPoint,
-                                             isExplicitToolbarPaste: true)
+            return try writeExplicitHostTextOutcome(text, anchor: anchor, expectedPoint: expectedPoint,
+                                                    isExplicitToolbarPaste: true)
         }
         try clearHostMark()
-        let confirmed = try writeExplicitHostText(text, anchor: anchor, expectedPoint: expectedPoint,
-                                                   isExplicitToolbarPaste: isExplicitToolbarPaste,
-                                                   pinyinSelection: pinyinSelection)
+        let outcome = try writeExplicitHostTextOutcome(text, anchor: anchor, expectedPoint: expectedPoint,
+                                                       isExplicitToolbarPaste: isExplicitToolbarPaste,
+                                                       pinyinSelection: pinyinSelection)
         syncHostMarkedComposition()
-        return confirmed
+        return outcome
     }
 
     private func syncHostMarkedComposition() {
@@ -2418,24 +2454,35 @@ enum KeyboardReturnAction: Equatable {
                                                            expectedPoint: KeyboardInsertionPoint? = nil,
                                                            isExplicitToolbarPaste: Bool = false,
                                                            pinyinSelection: PinyinLearningSelection? = nil) throws -> Bool {
+        try writeExplicitHostTextOutcome(text, anchor: anchor, expectedPoint: expectedPoint,
+                                         isExplicitToolbarPaste: isExplicitToolbarPaste,
+                                         pinyinSelection: pinyinSelection) == .confirmed
+    }
+
+    private func writeExplicitHostTextOutcome(_ text: String, anchor: HostEditingAnchor? = nil,
+                                              expectedPoint: KeyboardInsertionPoint? = nil,
+                                              isExplicitToolbarPaste: Bool = false,
+                                              pinyinSelection: PinyinLearningSelection? = nil) throws -> HostWriteOutcome {
         guard !recentMode else { throw CancellationError() }
-        guard !text.isEmpty, hostPendingInput == nil else { throw TranslationFailure.unavailable("请先处理当前待写文字。") }
+        guard !text.isEmpty, !hasActiveHostPendingInput else { throw TranslationFailure.unavailable("请先处理当前待写文字。") }
         guard let p = proxy() else {
             recordCoordinatorLifecycle(.inputBlocked, hasDocumentID: false, blockReason: .proxyUnavailable)
-            guard expectedPoint == nil else { return false }
+            guard expectedPoint == nil else { return .abortedBeforeWrite }
             guard unboundCompositionPoint == nil else {
                 throw TranslationFailure.unavailable("输入框已关闭，未写入未确认拼音。")
             }
             // A key can race disappearance. Keep this keyboard-owned input, but
             // never infer a destination or write it on the next activation.
-            hostPendingInput = .init(text: text, documentID: hostDocumentID, invoked: false)
-            hostPendingInput?.pinyinSelection = pinyinSelection
+            var pending = SavedHostInput(text: text, documentID: hostDocumentID, invoked: false,
+                                         isExplicitToolbarPaste: isExplicitToolbarPaste)
+            pending.pinyinSelection = pinyinSelection
+            hostPendingInput = pending
             do { try save(); notice = "聊天框暂不可用，待写文字保留；不会自动写入。" }
             catch { notice = error.localizedDescription + " 待写文字仍留在本页。" }
-            return false
+            return .abortedBeforeWrite
         }
         let document = UIKitHostDocument(p), before = point(for: p)
-        if let expectedPoint, expectedPoint != before { return false }
+        if let expectedPoint, expectedPoint != before { return .abortedBeforeWrite }
         guard let documentID = before.snapshot.documentID else {
             guard state == .hostEditing, anchor == nil, !before.snapshot.hasSelection,
                   unboundCompositionPoint.map({ $0 == before }) != false else {
@@ -2454,7 +2501,7 @@ enum KeyboardReturnAction: Equatable {
             }
             lastHostWord = ""
             refreshHostControls(using: after)
-            return false
+            return .unverifiedWrite
         }
         if !isExplicitToolbarPaste, state == .hostEditing, anchor == nil, before.hasOpaqueNonEmptyContext {
             guard unboundCompositionPoint.map({ $0 == before }) != false else {
@@ -2489,14 +2536,14 @@ enum KeyboardReturnAction: Equatable {
                 }
                 lastHostWord = text
                 notice = "已写入聊天框，可继续删除、移动光标或补充文字。"
-                return true
+                return .confirmed
             }
             lastHostWord = ""
             if after == before, let pinyinSelection {
                 recheckOpaquePinyinSelection(pinyinSelection, word: text, documentID: documentID, before: before)
             }
             notice = "已写入聊天框，可继续删除、移动光标或补充文字。"
-            return false
+            return .unverifiedWrite
         }
         guard unboundCompositionPoint == nil else {
             throw TranslationFailure.unavailable("输入框已重新建立，请重新输入未确认拼音。")
@@ -2507,29 +2554,61 @@ enum KeyboardReturnAction: Equatable {
             let decision = anchor.decision(at: before)
             guard decision == .allowed else { throw TranslationFailure.unavailable(decision.reason ?? "光标需核对。") }
         }
-        hostPendingInput = .init(text: text, documentID: documentID, invoked: true)
-        hostPendingInput?.pinyinSelection = pinyinSelection
-        do { try save() } catch { hostPendingInput = nil; throw error }
+        if isExplicitToolbarPaste {
+            // Explicit toolbar paste issues at most one proxy write and never
+            // retains hostPendingInput or locks the keyboard, regardless of
+            // exact, bounded-tail, or unverified readback. Stay silent on write.
+            guard document.point == before else { return .abortedBeforeWrite }
+            invalidateHostUndo()
+            inlineAnchor = nil
+            applying = true
+            let readback = HostEditingOperations.insertExplicitPaste(text, using: document, anchor: anchor)
+            applying = false
+            let after = document.point
+            let confirmed = readback.confirmsSingleWrite
+            if state == .hostEditing, readback == .exact,
+               let field = HostTranslationRange.recordingInsertion(text, from: before, to: after,
+                    continuing: verifiedHostField?.reanchoredWholeField(at: before)), field.verifiedWholeField {
+                verifiedHostField = field
+            } else {
+                verifiedHostField = nil
+            }
+            refreshHostControls(using: after)
+            if confirmed {
+                lastHostWord = text
+                if !preservesOtherComposition {
+                    if hostComposition.isEmpty { hostAnchor = nil }
+                    else { hostAnchor = try? HostEditingAnchor(point: document.point); hostDocumentID = document.point.snapshot.documentID }
+                }
+            } else {
+                lastHostWord = ""
+                if !preservesOtherComposition, hostComposition.isEmpty {
+                    hostAnchor = nil
+                }
+            }
+            notice = ""
+            if local != nil, storageReadable, savedValue != diskSnapshot {
+                try? save()
+            }
+            return confirmed ? .confirmed : .unverifiedWrite
+        }
+        let preservedForeignPending = hostPendingInput
+        var pending = SavedHostInput(text: text, documentID: documentID, invoked: true,
+                                     isExplicitToolbarPaste: false)
+        pending.pinyinSelection = pinyinSelection
+        hostPendingInput = pending
+        do { try save() } catch { hostPendingInput = preservedForeignPending; throw error }
         // Every operation after the durable record is consumed exactly once, even
         // if readback/persistence fails. A false readback NEVER triggers a retry.
         do {
             guard document.point == before else {
-                if isExplicitToolbarPaste {
-                    // The durable reservation exists, but the proxy has not
-                    // been called. Release it so a fresh tap can recover.
-                    let reservation = hostPendingInput
-                    hostPendingInput = nil
-                    do { try save() } catch { hostPendingInput = reservation; throw error }
-                    return false
-                }
                 throw TranslationFailure.unavailable("输入位置已改变，文字保留待核对。")
             }
             invalidateHostUndo()
             inlineAnchor = nil
             applying = true
-            var readback = isExplicitToolbarPaste
-                ? HostEditingOperations.insertExplicitPaste(text, using: document, anchor: anchor)
-                : (HostEditingOperations.insert(text, using: document, anchor: anchor) ? .exact : .unknown)
+            var readback: HostEditingOperations.InsertionReadback =
+                HostEditingOperations.insert(text, using: document, anchor: anchor) ? .exact : .unknown
             applying = false
             let after = document.point
             if readback == .unknown, pinyinSelection != nil {
@@ -2552,27 +2631,24 @@ enum KeyboardReturnAction: Equatable {
             #endif
             refreshHostControls(using: after)
             if confirmed {
-                let consumed = hostPendingInput; hostPendingInput = nil
+                let consumed = hostPendingInput; hostPendingInput = preservedForeignPending
                 do { try save() } catch { hostPendingInput = consumed; throw error }
                 if let pinyinSelection {
                     engine?.recordConfirmedSelection(pinyinSelection, word: text, at: now())
                 }
                 lastHostWord = text
-                if !preservesOtherComposition {
-                    if hostComposition.isEmpty { hostAnchor = nil }
-                    else { hostAnchor = try HostEditingAnchor(point: document.point); hostDocumentID = document.point.snapshot.documentID }
-                }
-                notice = readback == .boundedTail
-                    ? "粘贴已写入；受限回读仅确认末尾，不读取全文。"
-                    : "已写入聊天框，可继续删除、移动光标或补充文字。"
+                if hostComposition.isEmpty { hostAnchor = nil }
+                else { hostAnchor = try HostEditingAnchor(point: document.point); hostDocumentID = document.point.snapshot.documentID }
+                notice = "已写入聊天框，可继续删除、移动光标或补充文字。"
+                return .confirmed
             } else {
                 notice = "写入回读不足，请核对；待写文字保留且不会自动重试。"
-                if !isExplicitToolbarPaste, before.snapshot == after.snapshot, let token = hostPendingInput?.token {
+                if before.snapshot == after.snapshot, let token = hostPendingInput?.token {
                     recheckDelayedHostWrite(token: token, text: text, before: before, isCandidate: pinyinSelection != nil)
                 }
+                return .unverifiedWrite
             }
-            return confirmed
-        } catch { applying = false; notice = error.localizedDescription + " 请核对待写文字，禁止自动重试。"; return false }
+        } catch { applying = false; notice = error.localizedDescription + " 请核对待写文字，禁止自动重试。"; return .unverifiedWrite }
     }
     private static func confirmsOpaqueWrite(_ text: String, in documentID: UUID, after: KeyboardInsertionPoint) -> Bool {
         guard after.snapshot.documentID == documentID, !after.snapshot.hasSelection, after.hasText,
@@ -2662,10 +2738,27 @@ enum KeyboardReturnAction: Equatable {
             guard let id = pending.documentID, current.snapshot.documentID == id
             else { throw TranslationFailure.unavailable("请回到原输入框，再明确写入保留文字。") }
             let anchor = try HostEditingAnchor(point: current)
+            let previousPending = pending
             hostPendingInput = nil
-            // Recover only this explicitly reviewed host write. It does not
-            // change the person's current AI/Host presentation mode.
-            do { try writeExplicitHostText(pending.text, anchor: anchor, pinyinSelection: pending.pinyinSelection) } catch { hostPendingInput = pending; throw error }
+            // Recover only this explicitly reviewed host write, preserving its
+            // original flags so retrying never re-enters a verification loop.
+            // It does not change the person's current AI/Host presentation mode.
+            do {
+                let outcome = try writeExplicitHostTextOutcome(
+                    pending.text,
+                    anchor: anchor,
+                    isExplicitToolbarPaste: pending.isExplicitToolbarPaste == true,
+                    pinyinSelection: pending.pinyinSelection
+                )
+                if outcome == .abortedBeforeWrite {
+                    hostPendingInput = previousPending
+                } else if pending.isExplicitToolbarPaste == true, local != nil, storageReadable, savedValue != diskSnapshot {
+                    try? save()
+                }
+            } catch {
+                hostPendingInput = previousPending
+                throw error
+            }
             updateCandidates()
         } catch { notice = error.localizedDescription }
     }
@@ -2816,7 +2909,7 @@ enum KeyboardReturnAction: Equatable {
     func enterRecentReplies() {
         clearTransientNotice()
         guard !working, !inlineWorking, state != .translationPreview, !draftConflict,
-              !draft.hasUnverifiedInsertion, hostPendingInput == nil, temporaryHostDocumentID == nil else { return }
+              !draft.hasUnverifiedInsertion, temporaryHostDocumentID == nil else { return }
         semanticEmojiOffer = nil
         syncQuickReceiveScope(nil)
         clearInlineSession()

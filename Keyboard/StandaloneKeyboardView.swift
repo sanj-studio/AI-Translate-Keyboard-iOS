@@ -54,7 +54,7 @@ struct StandaloneKeyboardPanel: View {
     // strip. It must never replace the key grid merely because UITextDocumentProxy
     // returned a bounded or delayed context after the one already-consumed write.
     private var hasRecovery: Bool { model.draftConflict || model.draft.hasUnverifiedInsertion }
-    private var hasHostPendingReview: Bool { model.hostPendingInput != nil }
+    private var hasHostPendingReview: Bool { model.activeHostPendingInput != nil }
 
     private var hasBlockingOverlay: Bool {
         model.languagePicker || hasRecovery || model.state == .translationPreview ||
@@ -210,7 +210,7 @@ struct StandaloneKeyboardPanel: View {
             else if isWaiting || model.sendCandidates.offerVisible || model.sendCandidates.choosing {
                 waitingBar(height: height)
             }
-            else if let pending = model.hostPendingInput {
+            else if let pending = model.activeHostPendingInput {
                 hostPendingReviewRibbon(pending, height: height)
             } else {
                 contextRibbon(height: height)
@@ -230,34 +230,66 @@ struct StandaloneKeyboardPanel: View {
     /// but its review must not hide the keyboard or render a pasted essay here.
     /// The buttons require an explicit choice and never replay an invoked write.
     private func hostPendingReviewRibbon(_ pending: SavedHostInput, height: CGFloat) -> some View {
-        HStack(spacing: 6) {
+        let buttonHeight = max(26, height - 6)
+        return HStack(spacing: 6) {
             Text(pending.invoked ? "写入结果需核对" : "待写文字未写入")
-                .font(.system(size: 11, weight: .medium)).lineLimit(1)
-            Spacer(minLength: 0)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+            Spacer(minLength: 4)
             if pending.invoked {
-                Button("已写入") { model.acknowledgeHostInput(wasInserted: true, token: pending.token) }
-                    .accessibilityIdentifier("draft.hostAckInserted")
-                Button("保留") { model.acknowledgeHostInput(wasInserted: false, token: pending.token) }
-                    .accessibilityIdentifier("draft.hostAckKeep")
+                hostPendingActionButton("已写入", prominent: true, height: buttonHeight, hitHeight: height) {
+                    model.acknowledgeHostInput(wasInserted: true, token: pending.token)
+                }
+                .accessibilityIdentifier("draft.hostAckInserted")
+                hostPendingActionButton("保留", prominent: false, height: buttonHeight, hitHeight: height) {
+                    model.acknowledgeHostInput(wasInserted: false, token: pending.token)
+                }
+                .accessibilityIdentifier("draft.hostAckKeep")
             } else {
-                Button("写入") { model.retryHostInput(token: pending.token) }
-                    .accessibilityIdentifier("draft.hostRetry")
-                Button("清除") { model.discardHostInput(token: pending.token) }
-                    .accessibilityIdentifier("draft.hostDiscard")
+                hostPendingActionButton("写入", prominent: true, height: buttonHeight, hitHeight: height) {
+                    model.retryHostInput(token: pending.token)
+                }
+                .accessibilityIdentifier("draft.hostRetry")
+                hostPendingActionButton("清除", prominent: false, height: buttonHeight, hitHeight: height) {
+                    model.discardHostInput(token: pending.token)
+                }
+                .accessibilityIdentifier("draft.hostDiscard")
             }
         }
-        .font(.system(size: 11, weight: .semibold))
         .buttonStyle(.plain)
+        .padding(.horizontal, 4)
         .frame(height: height)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("宿主写入核对")
         .accessibilityIdentifier("draft.hostPendingReview")
     }
 
+    private func hostPendingActionButton(_ title: String, prominent: Bool, height: CGFloat,
+                                         hitHeight: CGFloat, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .lineLimit(1)
+                .foregroundStyle(prominent ? Color.white : Color.primary)
+                .padding(.horizontal, 10)
+                .frame(minWidth: 44)
+                .frame(height: height)
+                .background(
+                    prominent ? Color.accentColor : Color(uiColor: .secondarySystemFill),
+                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                )
+                .frame(height: hitHeight)
+                .contentShape(Rectangle())
+        }
+    }
+
     private func toolbar(height: CGFloat, width: CGFloat) -> some View {
         let receiving = model.quickReceivePresented || model.recentMode
-        let canOpenReceive = !isWaiting && !model.inlineWorking && !hasRecovery && !hasHostPendingReview &&
+        let canOpenReceive = !isWaiting && !model.inlineWorking && !hasRecovery &&
             model.state != .translationPreview
+        let canToolbarPaste = canOpenReceive && !hasHostPendingReview && !hasBlockingOverlay
         return HStack(spacing: 4) {
             if !receiving {
                 sendLanguageButton(height: height)
@@ -296,7 +328,7 @@ struct StandaloneKeyboardPanel: View {
                 .accessibilityIdentifier("draft.paste")
                 .accessibilityLabel("粘贴")
                 .accessibilityHint("将剪贴板文字粘贴到当前输入位置")
-                .disabled(!canOpenReceive || hasBlockingOverlay)
+                .disabled(!canToolbarPaste)
                 .captureKeyboardTestFrame("draft.paste")
             }
         }
