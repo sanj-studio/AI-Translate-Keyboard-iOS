@@ -3,232 +3,1419 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>译键 / TransKey — AI 聊天翻译键盘</title>
+  <title>译键 TransKey — 告别微信/Zalo 生硬机翻，接上免费 Gemini 秒变地道 AI 聊天翻译</title>
+  <meta name="description" content="译键 TransKey：iOS 系统级 AI 聊天翻译键盘。直接嵌入微信、Zalo、LINE、WhatsApp 聊天框，支持 Apple 本地翻译与免费自带 Google Gemini API Key，零会员费，接收消息点词朗读，无服务端留存聊天记录。">
   <style>
     :root {
       --bg: #f8fafc;
+      --bg-subtle: #f1f5f9;
       --card: #ffffff;
+      --card-glass: rgba(255, 255, 255, 0.85);
       --text: #0f172a;
       --muted: #475569;
+      --muted-soft: #64748b;
       --border: #e2e8f0;
       --accent: #4f46e5;
-      --accent-soft: rgba(79, 70, 229, 0.1);
+      --accent-2: #2563eb;
+      --accent-3: #7c3aed;
+      --accent-soft: rgba(79, 70, 229, 0.09);
+      --bad-bg: #fef2f2;
+      --bad-border: #fecaca;
+      --bad-text: #b91c1c;
+      --good-bg: #ecfdf5;
+      --good-border: #a7f3d0;
+      --good-text: #047857;
+      --shadow-sm: 0 2px 10px rgba(15, 23, 42, 0.04);
+      --shadow-md: 0 14px 36px rgba(15, 23, 42, 0.08);
+      --shadow-lg: 0 24px 60px rgba(37, 99, 235, 0.14);
+      --radius-lg: 22px;
+      --radius-md: 16px;
+      --radius-sm: 12px;
     }
+
     @media (prefers-color-scheme: dark) {
       :root {
-        --bg: #0b1120;
+        --bg: #070b14;
+        --bg-subtle: #0f172a;
         --card: #111827;
-        --text: #f1f5f9;
-        --muted: #94a3b8;
+        --card-glass: rgba(17, 24, 39, 0.84);
+        --text: #f8fafc;
+        --muted: #cbd5e1;
+        --muted-soft: #94a3b8;
         --border: #1e293b;
         --accent: #818cf8;
+        --accent-2: #60a5fa;
+        --accent-3: #a78bfa;
         --accent-soft: rgba(129, 140, 248, 0.16);
+        --bad-bg: rgba(185, 28, 28, 0.14);
+        --bad-border: rgba(248, 113, 113, 0.3);
+        --bad-text: #fca5a5;
+        --good-bg: rgba(5, 150, 105, 0.15);
+        --good-border: rgba(52, 211, 153, 0.32);
+        --good-text: #6ee7b7;
+        --shadow-sm: 0 2px 12px rgba(0, 0, 0, 0.28);
+        --shadow-md: 0 16px 40px rgba(0, 0, 0, 0.42);
+        --shadow-lg: 0 26px 64px rgba(37, 99, 235, 0.25);
       }
     }
+
     * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
     body {
       margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", sans-serif;
       background: var(--bg);
       color: var(--text);
-      line-height: 1.7;
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
     }
+
+    /* Language switching */
+    html[data-lang="zh"] .en-only { display: none !important; }
+    html[data-lang="en"] .zh-only { display: none !important; }
+
+    /* Ambient Hero Backdrop */
+    .page-glow {
+      position: absolute;
+      inset: 0 0 auto 0;
+      height: 760px;
+      pointer-events: none;
+      background:
+        radial-gradient(ellipse 68% 55% at 18% 8%, rgba(37, 99, 235, 0.14), transparent 65%),
+        radial-gradient(ellipse 55% 48% at 86% 12%, rgba(124, 58, 237, 0.14), transparent 64%);
+      z-index: 0;
+    }
+
+    /* Header */
     header {
-      border-bottom: 1px solid var(--border);
-      background: var(--card);
       position: sticky;
       top: 0;
-      z-index: 10;
+      z-index: 50;
+      background: var(--card-glass);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border-bottom: 1px solid var(--border);
     }
+
     .nav {
-      max-width: 860px;
+      max-width: 1120px;
       margin: 0 auto;
-      padding: 14px 20px;
+      padding: 12px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--text);
+      font-weight: 800;
+      font-size: 1.08rem;
+      letter-spacing: -0.01em;
+    }
+
+    .brand-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      display: grid;
+      place-items: center;
+      background: linear-gradient(135deg, #06b6d4 0%, #2563eb 48%, #7c3aed 100%);
+      color: #fff;
+      font-weight: 900;
+      font-size: 14px;
+      box-shadow: 0 6px 16px rgba(79, 70, 229, 0.35);
+      flex-shrink: 0;
+    }
+
+    .nav-right {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      flex-wrap: wrap;
+    }
+
+    .nav-links {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 16px;
+      font-size: 0.92rem;
+    }
+
+    .nav-links a {
+      color: var(--muted);
+      text-decoration: none;
+      font-weight: 500;
+      transition: color 0.15s ease;
+    }
+
+    .nav-links a:hover, .nav-links a.active {
+      color: var(--accent);
+    }
+
+    .lang-switch {
+      display: inline-flex;
+      padding: 3px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      gap: 2px;
+    }
+
+    .lang-btn {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 0.8rem;
+      font-weight: 700;
+      padding: 5px 11px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .lang-btn.active {
+      background: var(--card);
+      color: var(--text);
+      box-shadow: 0 1px 4px rgba(15, 23, 42, 0.12);
+    }
+
+    /* Layout Container */
+    main {
+      position: relative;
+      z-index: 1;
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 40px 20px 80px;
+    }
+
+    section {
+      margin-bottom: 72px;
+    }
+
+    /* Hero */
+    .hero {
+      display: grid;
+      grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+      gap: 36px;
+      align-items: center;
+      padding: 20px 0 12px;
+    }
+
+    .hero > *,
+    .compare-grid > *,
+    .features-grid > *,
+    .steps-grid > * {
+      min-width: 0;
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      border: 1px solid rgba(79, 70, 229, 0.22);
+      color: var(--accent);
+      font-size: 0.84rem;
+      font-weight: 700;
+      margin-bottom: 18px;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #10b981;
+      box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.2);
+    }
+
+    .hero h1 {
+      margin: 0 0 18px;
+      font-size: clamp(1.95rem, 3.6vw, 2.9rem);
+      line-height: 1.2;
+      letter-spacing: -0.025em;
+      font-weight: 850;
+    }
+
+    .gradient-text {
+      background: linear-gradient(135deg, #2563eb 0%, #4f46e5 52%, #7c3aed 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+    }
+
+    .hero-desc {
+      margin: 0 0 26px;
+      font-size: 1.06rem;
+      color: var(--muted);
+      max-width: 580px;
+    }
+
+    .cta-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      margin-bottom: 18px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 13px 20px;
+      border-radius: 14px;
+      text-decoration: none;
+      font-weight: 700;
+      font-size: 0.95rem;
+      transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+      cursor: pointer;
+    }
+
+    .btn:hover {
+      transform: translateY(-1px);
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, #2563eb 0%, #4f46e5 60%, #7c3aed 100%);
+      color: #ffffff;
+      border: none;
+      box-shadow: 0 10px 26px rgba(79, 70, 229, 0.32);
+    }
+
+    .btn-primary:hover {
+      box-shadow: 0 14px 32px rgba(79, 70, 229, 0.42);
+    }
+
+    .btn-secondary {
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border);
+      box-shadow: var(--shadow-sm);
+    }
+
+    .btn-secondary:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .hero-meta-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      align-items: center;
+      font-size: 0.88rem;
+      color: var(--muted-soft);
+    }
+
+    .hero-meta-links a {
+      color: var(--accent);
+      text-decoration: none;
+      font-weight: 600;
+    }
+
+    .hero-meta-links a:hover {
+      text-decoration: underline;
+    }
+
+    .trust-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 22px;
+    }
+
+    .trust-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--muted);
+    }
+
+    /* Phone Mockup in Hero */
+    .phone-frame {
+      background: #0f172a;
+      border-radius: 34px;
+      padding: 12px;
+      box-shadow: var(--shadow-lg);
+      border: 1px solid rgba(148, 163, 184, 0.25);
+      max-width: 390px;
+      margin: 0 auto;
+      width: 100%;
+    }
+
+    .phone-screen {
+      background: #f1f5f9;
+      border-radius: 24px;
+      overflow: hidden;
+      color: #0f172a;
+    }
+
+    .phone-header {
+      background: #ffffff;
+      padding: 12px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid #e2e8f0;
+      font-size: 0.84rem;
+      font-weight: 700;
+    }
+
+    .phone-app-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: #0f172a;
+    }
+
+    .phone-badge {
+      font-size: 0.72rem;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: #eef2ff;
+      color: #4f46e5;
+      font-weight: 700;
+    }
+
+    .chat-body {
+      padding: 14px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      font-size: 0.82rem;
+    }
+
+    .bubble {
+      max-width: 88%;
+      padding: 10px 12px;
+      border-radius: 16px;
+      line-height: 1.45;
+    }
+
+    .bubble.incoming {
+      align-self: flex-start;
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-bottom-left-radius: 4px;
+    }
+
+    .bubble.outgoing {
+      align-self: flex-end;
+      background: linear-gradient(135deg, #2563eb, #4f46e5);
+      color: #ffffff;
+      border-bottom-right-radius: 4px;
+    }
+
+    .bubble-sub {
+      margin-top: 5px;
+      padding-top: 5px;
+      border-top: 1px dashed rgba(148, 163, 184, 0.35);
+      font-size: 0.75rem;
+      color: #475569;
+    }
+
+    .bubble.outgoing .bubble-sub {
+      border-top-color: rgba(255, 255, 255, 0.28);
+      color: rgba(255, 255, 255, 0.86);
+    }
+
+    .tap-words {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-top: 6px;
+    }
+
+    .tap-word {
+      font-size: 0.72rem;
+      padding: 2px 7px;
+      border-radius: 7px;
+      background: #eef2ff;
+      color: #3730a3;
+      font-weight: 600;
+    }
+
+    .tap-word.active {
+      background: #4f46e5;
+      color: #ffffff;
+    }
+
+    .kb-dock {
+      background: #e2e8f0;
+      padding: 10px;
+      border-top: 1px solid #cbd5e1;
+    }
+
+    .kb-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+
+    .kb-pill {
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 5px 9px;
+      border-radius: 9px;
+      background: #ffffff;
+      color: #0f172a;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+    }
+
+    .kb-pill.primary {
+      background: linear-gradient(135deg, #2563eb, #4f46e5);
+      color: #ffffff;
+    }
+
+    .kb-input-bar {
+      background: #ffffff;
+      border-radius: 10px;
+      padding: 8px 10px;
+      font-size: 0.78rem;
+      color: #334155;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+
+    .kb-keys {
+      display: grid;
+      grid-template-columns: repeat(9, 1fr);
+      gap: 4px;
+    }
+
+    .kb-key {
+      background: #ffffff;
+      border-radius: 6px;
+      height: 26px;
+      display: grid;
+      place-items: center;
+      font-size: 0.72rem;
+      font-weight: 600;
+      color: #334155;
+      box-shadow: 0 1px 0 #94a3b8;
+    }
+
+    /* Section Headings */
+    .section-head {
+      text-align: center;
+      max-width: 720px;
+      margin: 0 auto 36px;
+    }
+
+    .section-eyebrow {
+      display: inline-block;
+      font-size: 0.8rem;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--accent);
+      background: var(--accent-soft);
+      padding: 4px 12px;
+      border-radius: 999px;
+      margin-bottom: 10px;
+    }
+
+    .section-head h2 {
+      margin: 0 0 10px;
+      font-size: clamp(1.55rem, 2.8vw, 2.2rem);
+      line-height: 1.25;
+      letter-spacing: -0.02em;
+    }
+
+    .section-head p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 1rem;
+    }
+
+    /* Comparison Cards */
+    .compare-list {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .compare-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 24px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .compare-top {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
+      padding-bottom: 16px;
+      margin-bottom: 18px;
+      border-bottom: 1px solid var(--border);
     }
-    .brand {
-      font-weight: 700;
-      font-size: 1.05rem;
-      color: var(--text);
-      text-decoration: none;
+
+    .scene-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 800;
+      font-size: 0.96rem;
     }
-    .nav-links {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 16px;
-      font-size: 0.95rem;
-    }
-    .nav-links a {
-      color: var(--muted);
-      text-decoration: none;
-      font-weight: 500;
-    }
-    .nav-links a:hover, .nav-links a.active {
-      color: var(--accent);
-    }
-    main {
-      max-width: 860px;
-      margin: 0 auto;
-      padding: 36px 20px 64px;
-    }
-    .hero {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 18px;
-      padding: 32px 28px;
-      margin-bottom: 24px;
-    }
-    .badge {
-      display: inline-block;
+
+    .scene-num {
+      width: 26px;
+      height: 26px;
+      border-radius: 8px;
       background: var(--accent-soft);
       color: var(--accent);
-      font-size: 0.82rem;
-      font-weight: 600;
-      padding: 4px 10px;
-      border-radius: 999px;
-      margin-bottom: 12px;
-    }
-    h1 {
-      margin: 0 0 10px;
-      font-size: 1.9rem;
-      line-height: 1.25;
-    }
-    .subtitle {
-      margin: 0 0 18px;
-      color: var(--muted);
-      font-size: 1rem;
-    }
-    .lang-jump {
-      display: flex;
-      gap: 10px;
-      flex-wrap: wrap;
-      margin-top: 14px;
-    }
-    .btn {
-      display: inline-block;
-      padding: 9px 16px;
-      border-radius: 10px;
-      text-decoration: none;
-      font-weight: 600;
-      font-size: 0.92rem;
-      border: 1px solid var(--border);
-      color: var(--text);
-      background: var(--bg);
-    }
-    .btn.primary {
-      background: var(--accent);
-      border-color: var(--accent);
-      color: #ffffff;
-    }
-    .grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-      gap: 16px;
-      margin-top: 20px;
+      place-items: center;
+      font-size: 0.82rem;
+      font-weight: 800;
     }
-    .card {
+
+    .orig-pill {
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 8px 14px;
+      font-size: 0.94rem;
+      color: var(--text);
+    }
+
+    .orig-label {
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--muted-soft);
+      margin-right: 8px;
+    }
+
+    .compare-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .compare-box {
+      border-radius: var(--radius-md);
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .compare-box.bad {
+      background: var(--bad-bg);
+      border: 1px solid var(--bad-border);
+    }
+
+    .compare-box.good {
+      background: var(--good-bg);
+      border: 1px solid var(--good-border);
+    }
+
+    .compare-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.82rem;
+      font-weight: 800;
+    }
+
+    .compare-box.bad .compare-badge { color: var(--bad-text); }
+    .compare-box.good .compare-badge { color: var(--good-text); }
+
+    .compare-output {
+      font-size: 1.03rem;
+      font-weight: 700;
+      color: var(--text);
+      line-height: 1.5;
+      overflow-wrap: break-word;
+    }
+
+    .compare-note {
+      font-size: 0.86rem;
+      color: var(--muted);
+      margin: 0;
+    }
+
+    /* Four Features */
+    .features-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 18px;
+    }
+
+    .feature-card {
       background: var(--card);
       border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 22px;
-      text-decoration: none;
-      color: inherit;
-      display: block;
+      border-radius: var(--radius-lg);
+      padding: 26px;
+      box-shadow: var(--shadow-sm);
+      transition: border-color 0.15s ease, transform 0.15s ease;
     }
-    .card:hover {
+
+    .feature-card:hover {
       border-color: var(--accent);
+      transform: translateY(-2px);
     }
-    .card h2 {
+
+    .feature-icon {
+      width: 46px;
+      height: 46px;
+      border-radius: 14px;
+      display: grid;
+      place-items: center;
+      margin-bottom: 16px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 1.3rem;
+      font-weight: 800;
+    }
+
+    .feature-card h3 {
       margin: 0 0 8px;
-      font-size: 1.12rem;
+      font-size: 1.15rem;
+      font-weight: 800;
     }
-    .card p {
+
+    .feature-card p {
       margin: 0;
       color: var(--muted);
-      font-size: 0.94rem;
+      font-size: 0.95rem;
     }
-    .section {
+
+    .feature-tag {
+      display: inline-block;
+      margin-top: 12px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--accent);
+      background: var(--accent-soft);
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+
+    /* 1-Minute Gemini Guide */
+    .guide-panel {
       background: var(--card);
       border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 24px;
-      margin-top: 20px;
+      border-radius: 26px;
+      padding: 36px 30px;
+      box-shadow: var(--shadow-md);
+      position: relative;
+      overflow: hidden;
     }
-    .section h2 {
-      margin-top: 0;
-      font-size: 1.2rem;
+
+    .guide-panel::before {
+      content: "";
+      position: absolute;
+      inset: 0 0 auto 0;
+      height: 5px;
+      background: linear-gradient(90deg, #06b6d4, #2563eb, #7c3aed);
     }
-    ul {
-      margin: 8px 0 0;
-      padding-left: 20px;
+
+    .steps-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 18px;
+      margin-top: 26px;
+    }
+
+    .step-card {
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .step-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #2563eb, #4f46e5);
+      color: #ffffff;
+      font-weight: 800;
+      font-size: 0.92rem;
+    }
+
+    .step-card h3 {
+      margin: 0;
+      font-size: 1.05rem;
+      font-weight: 800;
+    }
+
+    .step-card p {
+      margin: 0;
       color: var(--muted);
+      font-size: 0.92rem;
     }
-    li { margin-bottom: 6px; }
-    footer {
-      max-width: 860px;
-      margin: 0 auto;
-      padding: 0 20px 40px;
+
+    .guide-footer {
+      margin-top: 24px;
+      padding-top: 20px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+    }
+
+    .guide-tip {
+      font-size: 0.9rem;
       color: var(--muted);
-      font-size: 0.88rem;
+      max-width: 660px;
+    }
+
+    .guide-tip strong {
+      color: var(--text);
+    }
+
+    /* App Store Banner */
+    .download-banner {
+      background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 55%, #312e81 100%);
+      color: #ffffff;
+      border-radius: 26px;
+      padding: 40px 32px;
       text-align: center;
+      box-shadow: var(--shadow-lg);
+      position: relative;
+      overflow: hidden;
     }
-    a { color: var(--accent); }
+
+    .download-banner h2 {
+      margin: 0 0 12px;
+      font-size: clamp(1.5rem, 2.8vw, 2.15rem);
+      font-weight: 850;
+    }
+
+    .download-banner p {
+      margin: 0 auto 24px;
+      max-width: 620px;
+      color: rgba(226, 232, 240, 0.9);
+      font-size: 0.98rem;
+    }
+
+    .appstore-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      background: #ffffff;
+      color: #0f172a;
+      padding: 14px 24px;
+      border-radius: 16px;
+      font-weight: 800;
+      font-size: 1rem;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.25);
+      margin-bottom: 18px;
+    }
+
+    .banner-links {
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 18px;
+      font-size: 0.9rem;
+    }
+
+    .banner-links a {
+      color: #c7d2fe;
+      text-decoration: none;
+      font-weight: 600;
+    }
+
+    .banner-links a:hover {
+      color: #ffffff;
+      text-decoration: underline;
+    }
+
+    /* Footer */
+    footer {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 0 20px 44px;
+      color: var(--muted-soft);
+      font-size: 0.88rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      border-top: 1px solid var(--border);
+      padding-top: 24px;
+    }
+
+    footer a {
+      color: var(--accent);
+      text-decoration: none;
+      font-weight: 600;
+    }
+
+    footer a:hover {
+      text-decoration: underline;
+    }
+
+    .footer-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+    }
+
+    /* Responsive */
+    @media (max-width: 900px) {
+      .hero {
+        grid-template-columns: 1fr;
+        gap: 28px;
+      }
+      .steps-grid {
+        grid-template-columns: 1fr;
+      }
+      .compare-grid,
+      .features-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 600px) {
+      main { padding: 24px 16px 60px; }
+      section { margin-bottom: 52px; }
+      .compare-card, .feature-card, .guide-panel, .download-banner {
+        padding: 20px 16px;
+      }
+      .nav {
+        padding: 10px 16px;
+      }
+      .nav-right {
+        width: 100%;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .nav-links {
+        gap: 10px 14px;
+        font-size: 0.85rem;
+      }
+      .btn {
+        max-width: 100%;
+        text-align: center;
+      }
+      .phone-frame {
+        max-width: 100%;
+        padding: 10px;
+        border-radius: 28px;
+      }
+      .appstore-pill {
+        max-width: 100%;
+        flex-wrap: wrap;
+        justify-content: center;
+        font-size: 0.9rem;
+        padding: 12px 16px;
+      }
+    }
   </style>
+  <script>
+    (function () {
+      document.documentElement.setAttribute("data-lang", "zh");
+    })();
+  </script>
 </head>
 <body>
+  <div class="page-glow" aria-hidden="true"></div>
+
   <header>
     <nav class="nav">
-      <a class="brand" href="./index.html">译键 / TransKey</a>
-      <div class="nav-links">
-        <a class="active" href="./index.html">首页 Home</a>
-        <a href="./privacy.html">隐私政策 Privacy</a>
-        <a href="./support.html">支持 Support</a>
+      <a class="brand" href="./index.html">
+        <span class="brand-icon" aria-hidden="true">AI</span>
+        <span>
+          <span class="zh-only">译键 TransKey</span>
+          <span class="en-only">TransKey · 译键</span>
+        </span>
+      </a>
+
+      <div class="nav-right">
+        <div class="nav-links">
+          <a href="#compare"><span class="zh-only">真实对比</span><span class="en-only">Compare</span></a>
+          <a href="#features"><span class="zh-only">核心亮点</span><span class="en-only">Features</span></a>
+          <a href="#gemini-guide"><span class="zh-only">免费领 Key</span><span class="en-only">Free Gemini Key</span></a>
+          <a href="./privacy.html"><span class="zh-only">隐私政策</span><span class="en-only">Privacy</span></a>
+          <a href="./support.html"><span class="zh-only">技术支持</span><span class="en-only">Support</span></a>
+        </div>
+
+        <div class="lang-switch" role="group" aria-label="Language switch">
+          <button type="button" class="lang-btn active" data-set-lang="zh">中文</button>
+          <button type="button" class="lang-btn" data-set-lang="en">EN</button>
+        </div>
       </div>
     </nav>
   </header>
 
   <main>
+    <!-- Hero Section -->
     <section class="hero">
-      <span class="badge">iOS App &amp; Custom Keyboard · com.sanj.transkey</span>
-      <h1>译键 / TransKey</h1>
-      <p class="subtitle">
-        专注跨语种日常聊天的 iOS AI 翻译键盘。支持 Apple 设备端本地翻译，也支持连接你自己的 Gemini 或 OpenAI API Key，零开发者服务器留存。<br>
-        An iOS AI chat translation keyboard built for natural multilingual conversations. Works out of the box with Apple on-device translation, or directly connects with your own Gemini / OpenAI API Key with zero developer-server logging.
-      </p>
-      <div class="lang-jump">
-        <a class="btn primary" href="./privacy.html">隐私政策 / Privacy Policy</a>
-        <a class="btn" href="./support.html">技术支持 / Support</a>
+      <div>
+        <div class="status-pill">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span class="zh-only">iOS AI 翻译键盘 · 海外区 App Store 1.0 审核中</span>
+          <span class="en-only">iOS AI Keyboard · Overseas App Store 1.0 Under Review</span>
+        </div>
+
+        <h1>
+          <span class="zh-only">
+            译键 TransKey — 告别微信/Zalo 生硬机翻，<span class="gradient-text">接上免费 Gemini 秒变地道 AI 聊天翻译</span>
+          </span>
+          <span class="en-only">
+            TransKey — Ditch Stiff WeChat/Zalo Machine Translation. <span class="gradient-text">Plug In Free Gemini for Native AI Chat</span>
+          </span>
+        </h1>
+
+        <p class="hero-desc">
+          <span class="zh-only">
+            直接嵌入微信、Zalo、LINE、WhatsApp 聊天框的 iOS 翻译键盘。打中文直接发地道外语，复制外语消息秒出中文并支持点词朗读。零月费订阅，自带 Apple 本地翻译与免费 Gemini API 直连，无服务端留存聊天记录。
+          </span>
+          <span class="en-only">
+            A native iOS keyboard built right into WeChat, Zalo, LINE, and WhatsApp. Type in your language and send natural replies, translate incoming messages with tap-to-pronounce words, pay zero subscription fees with Apple On-Device + free BYOK Gemini API, and keep zero server logs.
+          </span>
+        </p>
+
+        <div class="cta-group">
+          <a class="btn btn-primary" href="#download">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.97 6.33c.64-.78 1.08-1.86.96-2.94-.93.04-2.06.62-2.72 1.4-.58.68-1.1 1.79-.96 2.84 1.04.08 2.09-.52 2.72-1.3z"/></svg>
+            <span class="zh-only">海外区 App Store 1.0 审核中（搜索：译键）</span>
+            <span class="en-only">App Store 1.0 Under Review (Search: 译键)</span>
+          </a>
+          <a class="btn btn-secondary" href="#gemini-guide">
+            <span class="zh-only">1 分钟免费领 Gemini Key &rarr;</span>
+            <span class="en-only">Get Free Gemini Key in 1 Min &rarr;</span>
+          </a>
+        </div>
+
+        <div class="hero-meta-links">
+          <span>
+            <span class="zh-only">零后端留存 · 支持 iPhone iOS 17+</span>
+            <span class="en-only">Zero Server Logs · iPhone iOS 17+</span>
+          </span>
+          <span>·</span>
+          <a href="./privacy.html"><span class="zh-only">隐私政策 Privacy Policy</span><span class="en-only">Privacy Policy</span></a>
+          <span>·</span>
+          <a href="./support.html"><span class="zh-only">使用与支持 Support</span><span class="en-only">Support &amp; FAQ</span></a>
+        </div>
+
+        <div class="trust-strip">
+          <span class="trust-chip">✓ <span class="zh-only">微信 / Zalo / LINE / WhatsApp 原生可用</span><span class="en-only">Works in WeChat / Zalo / LINE / WhatsApp</span></span>
+          <span class="trust-chip">✓ <span class="zh-only">零订阅会员费</span><span class="en-only">Zero Subscription</span></span>
+          <span class="trust-chip">✓ <span class="zh-only">Keychain 本机加密</span><span class="en-only">On-Device Keychain</span></span>
+        </div>
+      </div>
+
+      <!-- Visual iPhone Mockup -->
+      <div class="phone-frame" aria-label="TransKey iOS keyboard chat preview">
+        <div class="phone-screen">
+          <div class="phone-header">
+            <span class="phone-app-pill">Zalo · Minh (VN)</span>
+            <span class="phone-badge">Gemini AI · 0 会员费</span>
+          </div>
+
+          <div class="chat-body">
+            <div class="bubble incoming">
+              <div><strong>Em gửi báo giá mới rồi, anh xem giúp em nhé!</strong></div>
+              <div class="bubble-sub">
+                译文：我发了最新报价单，哥你方便帮我看一下呀！
+              </div>
+              <div class="tap-words">
+                <span class="tap-word">🔊 báo giá</span>
+                <span class="tap-word active">🔊 xem giúp</span>
+                <span class="tap-word">🔊 nhé</span>
+              </div>
+            </div>
+
+            <div class="bubble outgoing">
+              <div><strong>Ok em, anh nhận được rồi. Chiều anh xem xong nhắn lại em ngay nhé!</strong></div>
+              <div class="bubble-sub">
+                原文：好的收到了，我下午看完马上回你！
+              </div>
+            </div>
+          </div>
+
+          <div class="kb-dock">
+            <div class="kb-toolbar">
+              <span class="kb-pill">📋 接收翻译</span>
+              <span class="kb-pill">🔊 点词朗读</span>
+              <span class="kb-pill primary">✨ AI 精译发送</span>
+            </div>
+            <div class="kb-input-bar">
+              <span>好的收到了，我下午看完马上回你</span>
+              <span style="color:#4f46e5;font-weight:700;">中文 → 越南语</span>
+            </div>
+            <div class="kb-keys" aria-hidden="true">
+              <span class="kb-key">Q</span><span class="kb-key">W</span><span class="kb-key">E</span>
+              <span class="kb-key">R</span><span class="kb-key">T</span><span class="kb-key">Y</span>
+              <span class="kb-key">U</span><span class="kb-key">I</span><span class="kb-key">O</span>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
 
-    <div class="grid">
-      <a class="card" href="./privacy.html">
-        <h2>隐私政策 · Privacy Policy</h2>
-        <p>了解我们的零服务端日志承诺、第三方 AI 直连声明、剪贴板与语音按需触发规则，以及卸载即清除机制。</p>
-      </a>
-      <a class="card" href="./support.html">
-        <h2>使用与支持 · Support &amp; FAQ</h2>
-        <p>查看键盘启用步骤、Apple 本地翻译语言包下载、BYOK API Key 配置指南与联系邮箱。</p>
-      </a>
-    </div>
+    <!-- Real Comparison Cases -->
+    <section id="compare">
+      <div class="section-head">
+        <span class="section-eyebrow">
+          <span class="zh-only">真实聊天场景对比</span>
+          <span class="en-only">Real-World Comparison</span>
+        </span>
+        <h2>
+          <span class="zh-only">传统机翻翻车 vs 译键 AI 精译</span>
+          <span class="en-only">Stiff Machine Translation vs. TransKey AI</span>
+        </h2>
+        <p>
+          <span class="zh-only">聊天最怕「词对但语气全错」。看看译键在泰语敬语、越南语辈分人称与英语口语里的真实表现。</span>
+          <span class="en-only">Word-for-word translation breaks tone, politeness, and pronouns. See how TransKey handles real chats across Thai, Vietnamese, and English.</span>
+        </p>
+      </div>
 
-    <section class="section">
-      <h2>核心隐私原则 / Core Privacy Principles</h2>
-      <ul>
-        <li><strong>零服务端留存 / Zero Server Logs：</strong>本应用不设开发者后端服务器，不收集、不存储、不出售你的输入内容、翻译记录或个人身份数据。</li>
-        <li><strong>本地优先，第三方直连 / On-Device First &amp; Direct BYOK：</strong>默认使用 Apple 本地翻译；使用 Gemini / OpenAI 前会明确征求用户同意，文本直接发往所选服务商。</li>
-        <li><strong>按需触发 / Strictly On-Demand：</strong>剪贴板读取与语音朗读仅在用户明确点击按钮时触发，绝不后台静默监听。</li>
-        <li><strong>联系邮箱 / Contact：</strong><a href="mailto:sanjkakkoi@gmail.com">sanjkakkoi@gmail.com</a></li>
-      </ul>
+      <div class="compare-list">
+        <!-- Case 1: Thai -->
+        <article class="compare-card">
+          <div class="compare-top">
+            <div class="scene-tag">
+              <span class="scene-num">01</span>
+              <span class="zh-only">泰语 · 男女敬语与口语缓冲（ครับ / ค่ะ）</span>
+              <span class="en-only">Thai · Gendered Politeness &amp; Spoken Flow (ครับ / ค่ะ)</span>
+            </div>
+            <div class="orig-pill">
+              <span class="orig-label"><span class="zh-only">中文输入</span><span class="en-only">Input</span></span>
+              <span>「不好意思刚在开会，晚点回你哈」</span>
+            </div>
+          </div>
+
+          <div class="compare-grid">
+            <div class="compare-box bad">
+              <span class="compare-badge">✕ <span class="zh-only">传统机翻翻车</span><span class="en-only">Traditional MT</span></span>
+              <div class="compare-output">ขอโทษที่เพิ่งประชุม เดี๋ยวตอบกลับนะ</div>
+              <p class="compare-note">
+                <span class="zh-only">丢失泰语聊天必备的 <strong>ครับ（男）/ ค่ะ（女）</strong> 敬语尾音，直译生硬唐突，聊客户、同事或长辈容易显失礼。</span>
+                <span class="en-only">Drops essential polite particles (<strong>ครับ / ค่ะ</strong>) and translates stiffly, sounding abrupt to colleagues, clients, or elders.</span>
+              </p>
+            </div>
+
+            <div class="compare-box good">
+              <span class="compare-badge">✓ <span class="zh-only">译键 AI 精译</span><span class="en-only">TransKey AI</span></span>
+              <div class="compare-output">ขอโทษนะครับ เมื่อกี้ติดประชุมอยู่ เดี๋ยวรีบตอบกลับนะครับ <span style="font-size:0.86rem;font-weight:600;color:var(--good-text);">（女性：นะคะ）</span></div>
+              <p class="compare-note">
+                <span class="zh-only">自然使用泰语高频口语 <strong>ติดประชุม</strong>，补全礼貌敬语与柔和语气，像本地人一样得体亲切。</span>
+                <span class="en-only">Uses natural Thai phrasing (<strong>ติดประชุม</strong>) with proper gendered politeness (<strong>นะครับ / นะคะ</strong>) and warm conversational tone.</span>
+              </p>
+            </div>
+          </div>
+        </article>
+
+        <!-- Case 2: Vietnamese -->
+        <article class="compare-card">
+          <div class="compare-top">
+            <div class="scene-tag">
+              <span class="scene-num">02</span>
+              <span class="zh-only">越南语 · Zalo 商务与日常人称礼貌（anh / em）</span>
+              <span class="en-only">Vietnamese · Proper Pronouns &amp; Politeness (anh / em)</span>
+            </div>
+            <div class="orig-pill">
+              <span class="orig-label"><span class="zh-only">中文输入</span><span class="en-only">Input</span></span>
+              <span>「哥，刚把报价单发你了，你方便的时候看一下」</span>
+            </div>
+          </div>
+
+          <div class="compare-grid">
+            <div class="compare-box bad">
+              <span class="compare-badge">✕ <span class="zh-only">传统机翻翻车</span><span class="en-only">Traditional MT</span></span>
+              <div class="compare-output">Anh trai, tôi vừa gửi bảng báo giá cho bạn, bạn xem khi rảnh nhé</div>
+              <p class="compare-note">
+                <span class="zh-only">把「哥/你」机械直译成 <strong>anh trai + tôi / bạn</strong>，人称错乱且生分，在 Zalo 沟通里一眼暴露机翻味。</span>
+                <span class="en-only">Mixes literal <strong>anh trai</strong> with distant <strong>tôi / bạn</strong>, breaking Vietnamese pronoun harmony in Zalo chats.</span>
+              </p>
+            </div>
+
+            <div class="compare-box good">
+              <span class="compare-badge">✓ <span class="zh-only">译键 AI 精译</span><span class="en-only">TransKey AI</span></span>
+              <div class="compare-output">Anh ơi, em vừa gửi bảng báo giá rồi ạ, lúc nào tiện anh xem giúp em nhé!</div>
+              <p class="compare-note">
+                <span class="zh-only">全程统一 <strong>anh / em</strong> 辈分人称，恰当加入 <strong>ơi / ạ / giúp em</strong> 礼貌词，商务对接与日常聊天都地道拿捏。</span>
+                <span class="en-only">Keeps <strong>anh / em</strong> consistent throughout and adds natural polite softeners (<strong>ơi / ạ / giúp em</strong>) suited for real Vietnamese chat.</span>
+              </p>
+            </div>
+          </div>
+        </article>
+
+        <!-- Case 3: English -->
+        <article class="compare-card">
+          <div class="compare-top">
+            <div class="scene-tag">
+              <span class="scene-num">03</span>
+              <span class="zh-only">英语 · 中文口语与省略句地道表达</span>
+              <span class="en-only">English · Natural Idiomatic Tone for Spoken Chinese</span>
+            </div>
+            <div class="orig-pill">
+              <span class="orig-label"><span class="zh-only">中文输入</span><span class="en-only">Input</span></span>
+              <span>「这事不急，你先忙你的，有空再回我就行」</span>
+            </div>
+          </div>
+
+          <div class="compare-grid">
+            <div class="compare-box bad">
+              <span class="compare-badge">✕ <span class="zh-only">传统机翻翻车</span><span class="en-only">Traditional MT</span></span>
+              <div class="compare-output">This matter is not urgent, you busy yours first, reply me when you have time is ok.</div>
+              <p class="compare-note">
+                <span class="zh-only">逐字硬译成中式英语，语法生硬、缺乏人情味，跨国同事或海外朋友读起来很吃力。</span>
+                <span class="en-only">Literal word-by-word Chinglish that feels awkward and robotic to native English speakers.</span>
+              </p>
+            </div>
+
+            <div class="compare-box good">
+              <span class="compare-badge">✓ <span class="zh-only">译键 AI 精译</span><span class="en-only">TransKey AI</span></span>
+              <div class="compare-output">No rush at all — finish up what you're working on and get back to me whenever you're free.</div>
+              <p class="compare-note">
+                <span class="zh-only">精准理解中文省略句背后的体贴语气，直接输出母语者日常常用的自然表达。</span>
+                <span class="en-only">Captures the considerate intent behind casual Chinese and delivers effortless native phrasing.</span>
+              </p>
+            </div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- Four Core Selling Points -->
+    <section id="features">
+      <div class="section-head">
+        <span class="section-eyebrow">
+          <span class="zh-only">四大核心卖点</span>
+          <span class="en-only">Core Highlights</span>
+        </span>
+        <h2>
+          <span class="zh-only">专为高频跨语种聊天打磨的键盘体验</span>
+          <span class="en-only">Engineered for Effortless Daily Multilingual Chat</span>
+        </h2>
+        <p>
+          <span class="zh-only">不堆砌噱头，把「打字翻译、看懂发音、零月费、守隐私」四件事做到极致。</span>
+          <span class="en-only">Four essentials done right: native keyboard typing, tap-to-pronounce learning, zero subscription fees, and strict privacy.</span>
+        </p>
+      </div>
+
+      <div class="features-grid">
+        <article class="feature-card">
+          <div class="feature-icon" aria-hidden="true">⌨️</div>
+          <h3>
+            <span class="zh-only">直接嵌入聊天框</span>
+            <span class="en-only">Built Directly Into Your Chat Box</span>
+          </h3>
+          <p>
+            <span class="zh-only">iOS 系统级自定义键盘扩展。在微信、Zalo、LINE、WhatsApp、Telegram 或邮件里直接用中文拼音打字，一键翻译替换发送，彻底告别「切翻译软件 → 复制 → 切回粘贴」的繁琐折腾。</span>
+            <span class="en-only">A true iOS system keyboard extension. Type naturally inside WeChat, Zalo, LINE, WhatsApp, or Telegram and translate in place — no more bouncing back and forth between translator apps.</span>
+          </p>
+          <span class="feature-tag"><span class="zh-only">全 App 通用 · 聊天不打断</span><span class="en-only">Works Across Any App</span></span>
+        </article>
+
+        <article class="feature-card">
+          <div class="feature-icon" aria-hidden="true">🔊</div>
+          <h3>
+            <span class="zh-only">接收消息点词朗读发音</span>
+            <span class="en-only">Receive Translation &amp; Tap-to-Pronounce</span>
+          </h3>
+          <p>
+            <span class="zh-only">收到外语长句看不懂？复制后点「接收翻译」立刻呈现地道中文，还支持点击译文卡片中的<strong>任意外语单词</strong>单独朗读发音（本机语音合成），边聊天边学会真实口语读音。</span>
+            <span class="en-only">Copy any incoming foreign message and tap Receive Translation for instant clarity. Tap <strong>any individual word</strong> to hear on-device pronunciation via Apple speech synthesis — learn as you chat.</span>
+          </p>
+          <span class="feature-tag"><span class="zh-only">整句播报 + 单字点读</span><span class="en-only">Full Sentence &amp; Single-Word Audio</span></span>
+        </article>
+
+        <article class="feature-card">
+          <div class="feature-icon" aria-hidden="true">💎</div>
+          <h3>
+            <span class="zh-only">零会员费 · 本地 + 免费自带 Key</span>
+            <span class="en-only">Zero Subscription · On-Device + Free BYOK</span>
+          </h3>
+          <p>
+            <span class="zh-only">拒绝动辄 38~68 元/月的翻译键盘会员！默认内置 <strong>Apple 设备端本地翻译</strong>免配置离线可用；想升级大模型精译，1 分钟领一个免费的 <strong>Google Gemini API Key</strong> 填进去即可（也支持 OpenAI）。</span>
+            <span class="en-only">Skip expensive monthly keyboard subscriptions. Start immediately with built-in <strong>Apple On-Device Translation</strong>, or connect your own free-tier <strong>Google Gemini API Key</strong> (OpenAI also supported).</span>
+          </p>
+          <span class="feature-tag"><span class="zh-only">无月费套路 · 引擎自由切换</span><span class="en-only">No Monthly Lock-In</span></span>
+        </article>
+
+        <article class="feature-card">
+          <div class="feature-icon" aria-hidden="true">🔒</div>
+          <h3>
+            <span class="zh-only">无服务端留存聊天记录</span>
+            <span class="en-only">Zero Server Logs &amp; Private by Design</span>
+          </h3>
+          <p>
+            <span class="zh-only">不设开发者中转服务器，绝不记录、存储或出售你的聊天记录。API Key 仅加密保存在本机 iOS 钥匙串（<code>ThisDeviceOnly</code>），剪贴板与语音朗读仅在你明确点击按钮时按需触发。</span>
+            <span class="en-only">Zero developer backend servers and zero ad/tracking SDKs. Your API Key stays encrypted in the local iOS Keychain (<code>ThisDeviceOnly</code>), and clipboard/speech trigger strictly on demand.</span>
+          </p>
+          <span class="feature-tag"><span class="zh-only">零后端中转 · 卸载即清除</span><span class="en-only">Direct Connection · On-Device Only</span></span>
+        </article>
+      </div>
+    </section>
+
+    <!-- 1-Minute Free Gemini API Key Guide -->
+    <section id="gemini-guide">
+      <div class="guide-panel">
+        <div class="section-head" style="margin-bottom: 12px;">
+          <span class="section-eyebrow">
+            <span class="zh-only">1 分钟上手教程</span>
+            <span class="en-only">1-Minute Setup</span>
+          </span>
+          <h2>
+            <span class="zh-only">3 步免费领 Google Gemini API Key</span>
+            <span class="en-only">Get Your Free Google Gemini API Key in 3 Steps</span>
+          </h2>
+          <p>
+            <span class="zh-only">完全无需写代码，手机浏览器也能操作，填一次就能长期免费享受地道 AI 精译。</span>
+            <span class="en-only">No coding required — takes under a minute right from your phone browser.</span>
+          </p>
+        </div>
+
+        <div class="steps-grid">
+          <div class="step-card">
+            <span class="step-num">1</span>
+            <h3>
+              <span class="zh-only">打开 Google AI Studio 登录</span>
+              <span class="en-only">Sign In to Google AI Studio</span>
+            </h3>
+            <p>
+              <span class="zh-only">前往 <a href="https://aistudio.google.com/" target="_blank" rel="noopener" style="color:var(--accent);font-weight:700;">aistudio.google.com</a>，使用你的普通 Google 账号直接登录进入控制台。</span>
+              <span class="en-only">Visit <a href="https://aistudio.google.com/" target="_blank" rel="noopener" style="color:var(--accent);font-weight:700;">aistudio.google.com</a> and sign in with your regular Google account.</span>
+            </p>
+          </div>
+
+          <div class="step-card">
+            <span class="step-num">2</span>
+            <h3>
+              <span class="zh-only">一键免费创建并复制 Key</span>
+              <span class="en-only">Create &amp; Copy Your Free Key</span>
+            </h3>
+            <p>
+              <span class="zh-only">点击页面中的 <strong>Get API key</strong> &rarr; <strong>Create API key</strong>，系统会瞬间生成一串属于你的免费额度密钥，点击复制。</span>
+              <span class="en-only">Tap <strong>Get API key</strong> &rarr; <strong>Create API key</strong> to generate your personal free-tier key in seconds, then copy it.</span>
+            </p>
+          </div>
+
+          <div class="step-card">
+            <span class="step-num">3</span>
+            <h3>
+              <span class="zh-only">粘贴进译键，切回聊天即用</span>
+              <span class="en-only">Paste Into TransKey &amp; Chat</span>
+            </h3>
+            <p>
+              <span class="zh-only">打开译键 App「<strong>设置中心 → 翻译引擎 → Gemini AI</strong>」，粘贴保存（仅存本机钥匙串），打开键盘授权即可开始地道 AI 聊天翻译。</span>
+              <span class="en-only">Open TransKey <strong>Settings &rarr; Engine &rarr; Gemini AI</strong>, paste and save locally in Keychain, enable keyboard access, and start chatting.</span>
+            </p>
+          </div>
+        </div>
+
+        <div class="guide-footer">
+          <div class="guide-tip">
+            <span class="zh-only">
+              <strong>小贴士：</strong>不领 Key 也能马上用！译键默认开启 <strong>Apple 设备端本地翻译</strong>，下载系统语言包后离线免配即可翻译。免费额度由 Google AI Studio 按地区与模型政策提供，详情可查看 <a href="./support.html" style="color:var(--accent);font-weight:600;">使用与支持文档</a>。
+            </span>
+            <span class="en-only">
+              <strong>Tip:</strong> No Key yet? TransKey defaults to <strong>Apple On-Device Translation</strong> out of the box. Free-tier quotas are governed by Google AI Studio regional policies. See our <a href="./support.html#en" style="color:var(--accent);font-weight:600;">Support Guide</a> for full setup steps.
+            </span>
+          </div>
+
+          <a class="btn btn-primary" href="https://aistudio.google.com/" target="_blank" rel="noopener">
+            <span class="zh-only">前往 Google AI Studio 免费领取 &nearr;</span>
+            <span class="en-only">Open Google AI Studio &nearr;</span>
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <!-- App Store Placeholder CTA -->
+    <section id="download" style="margin-bottom: 0;">
+      <div class="download-banner">
+        <h2>
+          <span class="zh-only">让每一次跨语种聊天，都像母语一样自然</span>
+          <span class="en-only">Make Every Multilingual Chat Sound Truly Native</span>
+        </h2>
+        <p>
+          <span class="zh-only">
+            译键 TransKey 1.0 正在海外区 App Store 审核中，上架后在 App Store 搜索「译键」或「TransKey」即可免费下载体验。
+          </span>
+          <span class="en-only">
+            TransKey 1.0 is currently under review on overseas App Store regions. Once live, search "TransKey" or "译键" on the App Store to download for free.
+          </span>
+        </p>
+
+        <div class="appstore-pill" role="status">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.97 6.33c.64-.78 1.08-1.86.96-2.94-.93.04-2.06.62-2.72 1.4-.58.68-1.1 1.79-.96 2.84 1.04.08 2.09-.52 2.72-1.3z"/></svg>
+          <span class="zh-only">海外区 App Store 1.0 审核中（搜索：译键）</span>
+          <span class="en-only">Overseas App Store 1.0 Under Review (Search: 译键)</span>
+        </div>
+
+        <div class="banner-links">
+          <a href="./privacy.html"><span class="zh-only">隐私政策 Privacy Policy</span><span class="en-only">Privacy Policy</span></a>
+          <span style="opacity:0.45;">·</span>
+          <a href="./support.html"><span class="zh-only">安装与技术支持 Support</span><span class="en-only">Setup &amp; Support</span></a>
+          <span style="opacity:0.45;">·</span>
+          <a href="mailto:sanjkakkoi@gmail.com">sanjkakkoi@gmail.com</a>
+        </div>
+      </div>
     </section>
   </main>
 
   <footer>
-    &copy; 译键 / TransKey · Contact: <a href="mailto:sanjkakkoi@gmail.com">sanjkakkoi@gmail.com</a>
+    <div>&copy; 2026 译键 / TransKey (<code>com.sanj.transkey</code>)</div>
+    <div class="footer-links">
+      <a href="./index.html"><span class="zh-only">首页</span><span class="en-only">Home</span></a>
+      <a href="./privacy.html"><span class="zh-only">隐私政策</span><span class="en-only">Privacy Policy</span></a>
+      <a href="./support.html"><span class="zh-only">技术支持</span><span class="en-only">Support</span></a>
+      <a href="mailto:sanjkakkoi@gmail.com">sanjkakkoi@gmail.com</a>
+    </div>
   </footer>
+
+  <script>
+    (function () {
+      var buttons = document.querySelectorAll("[data-set-lang]");
+      function setLang(lang) {
+        document.documentElement.setAttribute("data-lang", lang);
+        document.documentElement.setAttribute("lang", lang === "en" ? "en" : "zh-CN");
+        buttons.forEach(function (btn) {
+          btn.classList.toggle("active", btn.getAttribute("data-set-lang") === lang);
+        });
+      }
+      buttons.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          setLang(btn.getAttribute("data-set-lang"));
+        });
+      });
+    })();
+  </script>
 </body>
 </html>
