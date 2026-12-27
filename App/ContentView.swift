@@ -257,42 +257,37 @@ struct KeyboardSettingsView: View {
                 }
 
                 Section {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(model.settings.inputLayout.title)
-                                .font(.body)
-                            Text(model.settings.inputLayout.detail)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                    ForEach(KeyboardInputLayout.allCases) { layoutOption in
+                        let selected = model.settings.inputLayout == layoutOption
+                        Button {
+                            model.settings.inputLayout = layoutOption
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(layoutOption.title)
+                                        .font(.body)
+                                        .foregroundStyle(.primary)
+                                    Text(layoutOption.detail)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if selected {
+                                    Image(systemName: "checkmark")
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(.indigo)
+                                }
+                            }
+                            .contentShape(Rectangle())
                         }
-                        Spacer()
-                        Label("当前默认", systemImage: "checkmark")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.indigo)
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        .accessibilityIdentifier("keyboard.inputLayout.\(layoutOption.rawValue)")
                     }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("keyboard.inputLayout")
-
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("九宫格（T9）")
-                                .foregroundStyle(.secondary)
-                            Text("已预留多布局扩展结构，方便后续版本接入")
-                                .font(.caption)
-                                .foregroundStyle(.tertiary)
-                        }
-                        Spacer()
-                        Text("即将支持")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("keyboard.inputLayout.t9Placeholder")
                 } header: {
                     Text("输入布局")
+                } footer: {
+                    Text("修改会实时同步到「AI翻译键盘」。九宫格模式下点击「中/英」切到英文时，将自动展示熟悉的英文 26 键。")
                 }
 
                 Section {
@@ -417,7 +412,7 @@ struct AISettingsView: View {
 
     private var appVersionText: String {
         let shortVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.1"
-        let buildVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "123"
+        let buildVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "124"
         return "译键 v\(shortVersion) (Build \(buildVersion))"
     }
 

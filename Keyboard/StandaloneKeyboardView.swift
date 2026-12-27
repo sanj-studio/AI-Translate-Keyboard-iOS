@@ -120,8 +120,12 @@ struct StandaloneKeyboardPanel: View {
                 ZStack {
                     // Keep the key tree and its exact frame alive under panels.
                     VStack(spacing: 0) {
-                        if model.layout == "letters" { letterKeys(metrics) }
-                        else { characterGrid(metrics) }
+                        if model.layout == "letters" {
+                            if model.usesT9ChineseLayout { t9KeyGrid(metrics) }
+                            else { letterKeys(metrics) }
+                        } else {
+                            characterGrid(metrics)
+                        }
                         bottomKeys(metrics, width: metrics.gridWidth)
                     }
                     .frame(width: metrics.gridWidth, height: metrics.keyArea, alignment: .bottom)
@@ -418,7 +422,9 @@ struct StandaloneKeyboardPanel: View {
                 Text(model.recent.working ? "翻译中…" : "").font(.system(size: 13))
                     .foregroundStyle(.secondary).frame(maxHeight: .infinity)
             } else {
-                KeyboardDraftViewport(display: isHost ? .init(composition: model.compositionText) : .init(draft: model.draft),
+                KeyboardDraftViewport(display: isHost
+                    ? .init(composition: model.displayCompositionText)
+                    : .init(draft: model.draft, compositionOverride: model.isT9Composing ? model.displayCompositionText : nil),
                     identifier: !model.compositionText.isEmpty ? "draft.composition" : (model.committedText.isEmpty ? "draft.emptySource" : "draft.source"),
                     editable: !isHost && model.state == .aiComposing && model.compositionText.isEmpty,
                     compositionColor: UIColor(KeyboardKeyPalette.composition),
@@ -678,7 +684,7 @@ struct StandaloneKeyboardPanel: View {
             HStack(spacing: 0) {
                 if !isHost { compositionSlot(height: height, width: 100) }
                 if model.showsHostCompositionInRibbon && !needsRebind {
-                    Text(model.compositionText)
+                    Text(model.displayCompositionText)
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(KeyboardKeyPalette.composition)
                         .lineLimit(1).truncationMode(.head)
@@ -966,9 +972,11 @@ struct StandaloneKeyboardPanel: View {
                         Text("改选").frame(height: 34).contentShape(Rectangle())
                     }.accessibilityIdentifier("draft.undoCandidate")
                 }
-                if !needsRebind, let last = model.compositionText.utf8.last, (97...122).contains(last) {
+                if !needsRebind, let last = model.compositionText.utf8.last,
+                   (97...122).contains(last) || (model.isT9Composing && (50...57).contains(last)) {
                     Button {
-                        model.type("'")
+                        if model.isT9Composing { model.typeT9Separator() }
+                        else { model.type("'") }
                         candidatesExpanded = false
                     } label: {
                         Text("分音 ’").frame(minWidth: 44, minHeight: 34).contentShape(Rectangle())
@@ -1273,14 +1281,235 @@ struct StandaloneKeyboardPanel: View {
             .accessibilityLabel(value)
     }
 
+    private func t9KeyGrid(_ metrics: Metrics) -> some View {
+        let width = metrics.gridWidth
+        let widths = KeyboardT9Layout.columnWidths(contentWidth: Double(width))
+        let side = CGFloat(widths.side)
+        let digit = CGFloat(widths.digit)
+        let bodyHeight = metrics.keyHeight * 3
+        let isComposing = model.isT9Composing
+
+        return HStack(spacing: 0) {
+            t9LeftColumn(width: side, height: bodyHeight, isComposing: isComposing)
+
+            VStack(spacing: 0) {
+                ForEach(Array(KeyboardT9Layout.centerRows.enumerated()), id: \.offset) { row in
+                    HStack(spacing: 0) {
+                        ForEach(Array(row.element.enumerated()), id: \.offset) { col, spec in
+                            if row.offset == 0 && col == 0 {
+                                t9Key1(width: digit, height: metrics.keyHeight, isComposing: isComposing)
+                            } else {
+                                t9DigitKey(spec: spec, width: digit, height: metrics.keyHeight)
+                            }
+                        }
+                    }
+                }
+            }
+
+            VStack(spacing: 0) {
+                backspaceKey(height: metrics.keyHeight, width: side, numericPadRow: true)
+                key("重输", id: "draft.t9.reset", height: metrics.keyHeight, width: side,
+                    modifier: true, numericPadRow: true) {
+                    model.resetT9Composition()
+                }
+                .disabled(!isComposing)
+                key("0", id: "draft.t9.key.0", height: metrics.keyHeight, width: side,
+                    modifier: true, numericPadRow: true, glyph: .digit) {
+                    model.type("0")
+                }
+            }
+        }
+        .frame(width: width, height: bodyHeight)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("九宫格中文按键区域")
+        .accessibilityIdentifier("draft.t9Grid")
+    }
+
+    private func t9LeftColumn(width: CGFloat, height: CGFloat, isComposing: Bool) -> some View {
+        let punctHeight = height / CGFloat(KeyboardT9Layout.idleLeftPunctuation.count)
+        let syllableHeight = max(32, height / 4.2)
+        return Group {
+            if isComposing {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 0) {
+                        ForEach(Array(model.t9Syllables.enumerated()), id: \.element.id) { index, syllable in
+                            if index > 0 {
+                                Rectangle()
+                                    .fill(KeyboardKeyPalette.edge)
+                                    .frame(height: 0.5)
+                                    .padding(.horizontal, width * 0.16)
+                                    .accessibilityHidden(true)
+                            }
+                            Button {
+                                model.selectT9Syllable(syllable.text)
+                            } label: {
+                                Text(syllable.text)
+                                    .font(.system(size: 15, weight: syllable.isSelected ? .semibold : .medium))
+                                    .minimumScaleFactor(0.68)
+                                    .lineLimit(1)
+                                    .foregroundStyle(syllable.isSelected ? Color.white : KeyboardKeyPalette.foreground)
+                                    .frame(width: max(0, width - 10), height: max(24, syllableHeight - 6))
+                                    .background(
+                                        syllable.isSelected ? Color.accentColor : Color.clear,
+                                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    )
+                                    .frame(width: width, height: syllableHeight)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("draft.t9.syllable.\(syllable.text)")
+                            .accessibilityLabel(syllable.text)
+                            .accessibilityAddTraits(syllable.isSelected ? .isSelected : [])
+                        }
+                    }
+                    .padding(.vertical, 3)
+                }
+                .frame(width: width, height: height)
+                .clipped()
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("拼音音节候选列表")
+                .accessibilityIdentifier("draft.t9.syllableList")
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(KeyboardT9Layout.idleLeftPunctuation, id: \.self) { punct in
+                        key(punct, id: "draft.t9.punct.\(punct)", height: punctHeight, width: width,
+                            modifier: true, sharesFace: true) {
+                            model.type(punct)
+                        }
+                    }
+                }
+                .frame(width: width, height: height)
+                .overlay {
+                    VStack(spacing: 0) {
+                        ForEach(1..<KeyboardT9Layout.idleLeftPunctuation.count, id: \.self) { _ in
+                            Spacer(minLength: 0)
+                            Rectangle().fill(KeyboardKeyPalette.edge).frame(height: 0.5)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, width * 0.21)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("常用中文标点")
+                .accessibilityIdentifier("draft.t9.punctColumn")
+            }
+        }
+        .modifier(KeyboardKeyFace(pressed: false, modifier: true, numericPadRow: true))
+        .captureKeyboardTestFrame("draft.t9.leftColumn")
+    }
+
+    @ViewBuilder
+    private func t9Key1(width: CGFloat, height: CGFloat, isComposing: Bool) -> some View {
+        let inset = KeyboardKeyGridMetrics.numericDigitInset(cell: Double(width))
+        let faceInsets = KeyboardKeyHorizontalInsets(leading: inset, trailing: inset)
+        if isComposing {
+            Button {
+                model.typeT9Separator()
+            } label: {
+                VStack(spacing: 1) {
+                    Text(KeyboardT9Layout.composingSplitKey.digit)
+                        .font(.system(size: min(11, height * 0.22), weight: .semibold))
+                        .opacity(0.75)
+                    Text(KeyboardT9Layout.composingSplitKey.letters)
+                        .font(.system(size: min(17, height * 0.34), weight: .semibold))
+                        .minimumScaleFactor(0.7)
+                        .lineLimit(1)
+                }
+                .foregroundStyle(Color.accentColor)
+                .frame(width: width, height: height)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(SoftKeyboardKeyStyle(modifier: false, numericPadRow: true, faceInsets: faceInsets))
+            .accessibilityIdentifier("draft.t9.key.1")
+            .accessibilityLabel("分词")
+            .captureKeyboardTestFrame("draft.t9.key.1")
+        } else {
+            T9Key1IdleButton(width: width, height: height, faceInsets: faceInsets,
+                             insertPrimary: { model.type(".") },
+                             insertAlternate: { model.type("@") })
+                .captureKeyboardTestFrame("draft.t9.key.1")
+        }
+    }
+
+    private func t9DigitKey(spec: KeyboardT9Layout.KeySpec, width: CGFloat, height: CGFloat) -> some View {
+        let inset = KeyboardKeyGridMetrics.numericDigitInset(cell: Double(width))
+        let faceInsets = KeyboardKeyHorizontalInsets(leading: inset, trailing: inset)
+        return Button {
+            model.typeT9Digit(spec.digit)
+        } label: {
+            VStack(spacing: 1) {
+                Text(spec.digit)
+                    .font(.system(size: min(10.5, height * 0.20), weight: .medium))
+                    .opacity(0.55)
+                Text(spec.letters)
+                    .font(.system(size: min(18.5, height * 0.36), weight: .medium))
+                    .tracking(0.4)
+                    .minimumScaleFactor(0.7)
+                    .lineLimit(1)
+            }
+            .frame(width: width, height: height)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(SoftKeyboardKeyStyle(modifier: false, numericPadRow: true, faceInsets: faceInsets))
+        .accessibilityIdentifier("draft.t9.key.\(spec.digit)")
+        .accessibilityLabel("\(spec.digit) \(spec.letters)")
+        .captureKeyboardTestFrame("draft.t9.key.\(spec.digit)")
+    }
+
     private func bottomKeys(_ metrics: Metrics, width: CGFloat) -> some View {
         Group {
             if let page = KeyboardSymbolPage(rawValue: model.layout) {
                 numericBottomKeys(metrics, width: width, page: page)
+            } else if model.usesT9ChineseLayout {
+                t9BottomKeys(metrics, width: width)
             } else {
                 letterBottomKeys(metrics, width: width)
             }
         }
+    }
+
+    private func t9BottomKeys(_ metrics: Metrics, width: CGFloat) -> some View {
+        let widths = KeyboardT9Layout.footerWidths(contentWidth: Double(width)).map { CGFloat($0) }
+        return HStack(spacing: 0) {
+            key("符", id: "draft.openSymbols", height: metrics.keyHeight, width: widths[0], modifier: true) {
+                model.showLayout(KeyboardSymbolPage.symbols.rawValue)
+            }
+            key("123", id: "draft.symbols", height: metrics.keyHeight, width: widths[1], modifier: true) {
+                model.showLayout(KeyboardSymbolPage.numbers.rawValue)
+            }
+            key(model.compositionText.isEmpty ? "空格" : "选词", id: "draft.space", height: metrics.keyHeight, width: widths[2]) {
+                model.space()
+            }
+            modeSwitchKey(current: "中", alternate: "英",
+                          label: "中/英", value: "中文",
+                          id: "draft.mode", height: metrics.keyHeight, width: widths[3]) {
+                model.toggleEnglish()
+            }
+            if model.returnAction == .t9Confirm {
+                Button {
+                    model.pressReturn(.t9Confirm)
+                } label: {
+                    Text("确定")
+                        .font(.system(size: KeyboardKeyGridMetrics.Glyph.function.size(height: metrics.keyHeight), weight: .semibold))
+                        .minimumScaleFactor(0.7)
+                        .lineLimit(1)
+                        .frame(width: widths[4], height: metrics.keyHeight)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(AccentKeyboardKeyStyle())
+                .accessibilityIdentifier("draft.return")
+                .accessibilityLabel("确定")
+                .captureKeyboardTestFrame("draft.return")
+            } else {
+                returnKey(metrics, width: widths[4])
+            }
+        }
+        .frame(width: width, height: metrics.keyHeight, alignment: .leading)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("底部功能键")
+        .accessibilityIdentifier("draft.bottomRow")
     }
 
     private func numericBottomKeys(_ metrics: Metrics, width: CGFloat, page: KeyboardSymbolPage) -> some View {
@@ -1556,6 +1785,68 @@ private struct SoftKeyboardKeyStyle: ButtonStyle {
         configuration.label
             .modifier(KeyboardKeyFace(pressed: configuration.isPressed, modifier: modifier,
                                       numericPadRow: numericPadRow, faceInsets: faceInsets, sharesFace: sharesFace))
+    }
+}
+
+private struct AccentKeyboardKeyStyle: ButtonStyle {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(Color.white.opacity(isEnabled ? 1 : 0.55))
+            .background {
+                GeometryReader { geometry in
+                    let face = RoundedRectangle(cornerRadius: KeyboardKeyGridMetrics.cornerRadius, style: .continuous)
+                    let horizontalInset = KeyboardKeyGridMetrics.faceHorizontalInset(cell: geometry.size.width)
+                    face
+                        .fill(Color.accentColor.opacity(configuration.isPressed ? 0.78 : 1))
+                        .shadow(color: .black.opacity(scheme == .dark ? 0.28 : 0.14), radius: 0.9, x: 0, y: 1)
+                        .padding(.horizontal, horizontalInset)
+                        .padding(.vertical, KeyboardKeyGridMetrics.faceVerticalInset(cell: geometry.size.height))
+                }
+            }
+            .contentShape(Rectangle())
+    }
+}
+
+private struct T9Key1IdleButton: View {
+    let width: CGFloat
+    let height: CGFloat
+    let faceInsets: KeyboardKeyHorizontalInsets
+    let insertPrimary: () -> Void
+    let insertAlternate: () -> Void
+    @GestureState private var pressed = false
+
+    var body: some View {
+        let input = LongPressGesture(minimumDuration: 0.38, maximumDistance: 10)
+            .exclusively(before: TapGesture())
+            .onEnded { value in
+                switch value {
+                case .first: insertAlternate()
+                case .second: insertPrimary()
+                }
+            }
+        VStack(spacing: 1) {
+            Text("1")
+                .font(.system(size: min(10.5, height * 0.20), weight: .medium))
+                .opacity(0.55)
+            Text("@ / .")
+                .font(.system(size: min(16.5, height * 0.33), weight: .medium))
+                .minimumScaleFactor(0.7)
+                .lineLimit(1)
+        }
+        .frame(width: width, height: height)
+        .modifier(KeyboardKeyFace(pressed: pressed, modifier: false, numericPadRow: true, faceInsets: faceInsets))
+        .gesture(input)
+        .simultaneousGesture(DragGesture(minimumDistance: 0).updating($pressed) { _, state, _ in state = true })
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("draft.t9.key.1")
+        .accessibilityLabel("1 @/.")
+        .accessibilityHint("轻点输入 .，长按输入 @")
+        .accessibilityAction { insertPrimary() }
+        .accessibilityAction(named: Text("输入 @")) { insertAlternate() }
     }
 }
 

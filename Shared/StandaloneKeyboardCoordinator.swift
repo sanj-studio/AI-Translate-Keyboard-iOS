@@ -4,7 +4,7 @@ import SwiftUI
 import Observation
 
 enum KeyboardReturnAction: Equatable {
-    case composition, rawSpelling, draftNewline, hostNewline, hostAction(UIReturnKeyType)
+    case composition, rawSpelling, t9Confirm, draftNewline, hostNewline, hostAction(UIReturnKeyType)
 
     var title: String {
         switch self {
@@ -17,6 +17,7 @@ enum KeyboardReturnAction: Equatable {
         case .hostAction(.emergencyCall): "紧急呼叫"
         case .hostAction: "回车"
         case .rawSpelling: "原样"
+        case .t9Confirm: "确定"
         case .composition, .draftNewline, .hostNewline: "换行"
         }
     }
@@ -28,6 +29,7 @@ enum KeyboardReturnAction: Equatable {
     var session: KeyboardDraftTranslation?
     var candidates: [PinyinCandidate] = []
     var predictions: [String] = []
+    var t9Syllables: [T9SyllableOption] = []
     var fixedText = ""
     var page = 0
     var candidateGeneration = UUID()
@@ -132,6 +134,14 @@ enum KeyboardReturnAction: Equatable {
     }
 
     var compositionText: String { state == .hostEditing ? (foreignHostComposition ? "" : hostComposition) : draft.composition }
+    var usesT9ChineseLayout: Bool { settings.inputLayout == .t9NineKey && !english && layout == "letters" }
+    var isT9Composing: Bool { !compositionText.isEmpty && engine?.isT9Active == true && engine?.compositionString == compositionText }
+    var displayCompositionText: String {
+        guard !compositionText.isEmpty, let engine, engine.isT9Active, engine.compositionString == compositionText else {
+            return compositionText
+        }
+        return engine.t9DisplayComposition
+    }
     var longSpellingNotice: String? {
         guard compositionText.utf8.count > LocalPinyinEngine.maximumCompositionBytes else { return nil }
         if compositionText.utf8.count == LocalPinyinEngine.maximumLiteralSpellingBytes {
@@ -285,6 +295,7 @@ enum KeyboardReturnAction: Equatable {
 
     init(proxy: @escaping () -> (any UITextDocumentProxy)?, fullAccess: @escaping () -> Bool,
          localStore: KeyboardDraftStore? = nil, dictionaryURL: URL? = nil, lexiconURL: URL? = nil,
+         t9LexiconURL: URL? = nil,
          pinyinLearning: PinyinSelectionCounts? = nil,
          recentCoordinator: RecentReplyCoordinator? = nil,
          quickReceiveCoordinator: RecentReplyCoordinator? = nil,
@@ -347,7 +358,7 @@ enum KeyboardReturnAction: Equatable {
                 learning?.adoptLegacy(from: local.directory.appendingPathComponent("pinyin-selection-counts.json"))
             }
             engine = try LocalPinyinEngine(dictionaryURL: dictionaryURL, lexiconURL: lexiconURL,
-                learningURL: learning?.fileURL)
+                t9LexiconURL: t9LexiconURL, learningURL: learning?.fileURL)
         } catch { notice = error.localizedDescription + " 原草稿仍保留。" }
         do { try restore() }
         catch { notice = error.localizedDescription }
@@ -708,7 +719,10 @@ enum KeyboardReturnAction: Equatable {
         engine.reset()
         let saved = state == .hostEditing ? diskSnapshot?.hostPinyin : diskSnapshot?.pinyin
         if let saved, saved.pinyin == compositionText { try? engine.restore(saved) }
-        else if !compositionText.isEmpty { _ = engine.typeASCII(compositionText) }
+        else if !compositionText.isEmpty {
+            if LocalPinyinEngine.isT9Input(compositionText) { _ = engine.typeT9(compositionText) }
+            else { _ = engine.typeASCII(compositionText) }
+        }
         page = 0; updateCandidates()
     }
     private func restorePendingPreview(documentID: UUID?) {
@@ -793,8 +807,12 @@ enum KeyboardReturnAction: Equatable {
                 if fresh.target != settings.target || fresh.tone != settings.tone || fresh.source != settings.source ||
                     fresh.selectedProvider != settings.selectedProvider || fresh.providerConfiguration != settings.providerConfiguration ||
                     fresh.fastMode != settings.fastMode { invalidateConfiguration() }
+                let previousLayout = settings.inputLayout
                 settings = fresh
                 try? local?.saveSettings(fresh)
+                if previousLayout != fresh.inputLayout {
+                    reconcileInputLayoutChange(to: fresh.inputLayout)
+                }
             }
             let permitted = settings.allowsSelectedProviderOnKeyboard
             if fullAccess && permitted {
@@ -829,7 +847,9 @@ enum KeyboardReturnAction: Equatable {
                 catch { notice = "未确认拼音已保留，请重新核对候选。" }
             } else { engine?.reset() }
             if engine?.compositionString != compositionText, let engine {
-                engine.reset(); _ = engine.typeASCII(compositionText)
+                engine.reset()
+                if LocalPinyinEngine.isT9Input(compositionText) { _ = engine.typeT9(compositionText) }
+                else { _ = engine.typeASCII(compositionText) }
             }
         }
         diskSnapshot = saved
@@ -1311,6 +1331,138 @@ enum KeyboardReturnAction: Equatable {
             return false
         }
     }
+    private func reconcileInputLayoutChange(to nextLayout: KeyboardInputLayout) {
+        guard hasComposition, let engine else { return }
+        let incompatible = (nextLayout == .t9NineKey && !engine.isT9Active) ||
+                           (nextLayout == .qwerty26 && engine.isT9Active)
+        if incompatible {
+            resetT9Composition()
+        }
+    }
+
+    @discardableResult func typeT9Digit(_ digit: String) -> Bool {
+        clearTransientNotice()
+        retainedInlineTranslation = nil
+        inlineSendNotice = nil
+        clearSentTranslationForSpeech()
+        guard canEdit else {
+            recordCoordinatorLifecycle(.inputBlocked)
+            notice = "请先结束预览、处理保存冲突或核对上次写入；原文保留。"
+            return false
+        }
+        guard !english, layout == "letters" else { return false }
+        semanticEmojiOffer = nil
+        if state == .hostEditing {
+            do {
+                try discardDetachedHostCompositionForNewInput()
+                guard let engine else { throw LocalPinyinFailure.engineUnavailable }
+                if hostComposition.isEmpty {
+                    inlineAnchor = nil
+                    let at = try currentPoint()
+                    if at.snapshot.documentID == nil || at.hasOpaqueNonEmptyContext {
+                        guard !at.snapshot.hasSelection else { throw TranslationFailure.unavailable("请先取消聊天框选区。") }
+                        unboundCompositionPoint = at
+                        hostAnchor = nil
+                        if at.hasOpaqueNonEmptyContext {
+                            recordCoordinatorLifecycle(.opaqueContextCompositionFallback,
+                                                       hasDocumentID: true,
+                                                       blockReason: .opaqueContext)
+                        }
+                    } else {
+                        hostAnchor = try HostEditingAnchor(point: at)
+                    }
+                    hostDocumentID = at.snapshot.documentID
+                }
+                _ = try anchorForComposition()
+                guard compositionIsSynchronized() else { return false }
+                guard engine.typeT9(digit) else {
+                    if digit != "'" && digit != "1" { notice = spellingLimitNotice }
+                    return false
+                }
+                hostComposition = engine.compositionString
+                if unboundCompositionPoint == nil { try save() }
+                syncHostMarkedComposition()
+                page = 0; updateCandidates()
+                notice = "拼音仅临时组合，选择中文后写入聊天框。"
+                return true
+            } catch {
+                if proxy() == nil {
+                    recordCoordinatorLifecycle(.inputBlocked, hasDocumentID: false, blockReason: .proxyUnavailable)
+                }
+                notice = error.localizedDescription + " 未确认内容保留。"
+                return false
+            }
+        }
+        do {
+            guard let engine, compositionIsSynchronized() else { return false }
+            guard engine.typeT9(digit) else {
+                if digit != "'" && digit != "1" { notice = spellingLimitNotice }
+                return false
+            }
+            try draft.setComposition(engine.compositionString, forceRevision: true)
+            notice = "原文保存在键盘内，尚未写入聊天框。"
+            return edited()
+        } catch {
+            notice = error.localizedDescription
+            return false
+        }
+    }
+
+    func typeT9Separator() {
+        guard isT9Composing else { return }
+        _ = typeT9Digit("'")
+    }
+
+    func selectT9Syllable(_ syllable: String) {
+        clearTransientNotice()
+        clearSentTranslationForSpeech()
+        guard canEdit, isT9Composing, let engine, compositionIsSynchronized() else { return }
+        guard engine.selectT9Syllable(syllable) else { return }
+        if state == .hostEditing {
+            syncHostMarkedComposition()
+        }
+        page = 0; updateCandidates()
+    }
+
+    func resetT9Composition() {
+        clearTransientNotice()
+        retainedInlineTranslation = nil
+        inlineSendNotice = nil
+        clearSentTranslationForSpeech()
+        cancelBackspacePress()
+        guard canEdit, hasComposition || nativeHostMark != nil else { return }
+        semanticEmojiOffer = nil
+        if state == .hostEditing {
+            try? clearHostMark()
+            let wasUnbound = unboundCompositionPoint != nil
+            hostComposition = ""
+            hostAnchor = nil
+            unboundCompositionPoint = nil
+            engine?.reset()
+            if !wasUnbound { try? save() }
+            refreshHostControls()
+            page = 0; updateCandidates()
+            notice = ""
+        } else {
+            try? draft.setComposition("", forceRevision: true)
+            engine?.reset()
+            edited()
+        }
+    }
+
+    func confirmT9Pinyin() {
+        clearTransientNotice()
+        clearSentTranslationForSpeech()
+        guard canEdit, hasComposition else { return }
+        do {
+            guard try commitRawSpelling() else { return }
+            if state == .hostEditing { page = 0; updateCandidates() }
+            else { edited() }
+        } catch {
+            notice = error.localizedDescription + " 拼音仍保留，未自动重试。"
+        }
+    }
+
     func choose(_ index: Int, generation: UUID? = nil, isExplicit: Bool = true) {
         clearTransientNotice()
         inlineSendNotice = nil
@@ -1324,12 +1476,15 @@ enum KeyboardReturnAction: Equatable {
         do {
             if !compositionText.isEmpty, let engine {
                 guard compositionIsSynchronized() else { return }
+                let learningPinyin: String? = engine.isT9Active
+                    ? engine.t9CandidatePinyin(at: index)
+                    : priorEngine?.pinyin
                 if state == .hostEditing {
                     let anchor = try anchorForComposition()
                     if let chinese = engine.chooseCandidate(at: index) {
                         hostComposition = engine.compositionString
-                        let selection = priorEngine.flatMap { prior in
-                            hostComposition.isEmpty ? PinyinLearningSelection(pinyin: prior.pinyin, isExplicit: isExplicit) : nil
+                        let selection = learningPinyin.flatMap { py in
+                            hostComposition.isEmpty ? PinyinLearningSelection(pinyin: py, isExplicit: isExplicit) : nil
                         }
                         if try commitHostText(chinese, anchor: anchor, pinyinSelection: selection) {
                             confirmedWord = chinese
@@ -1343,8 +1498,8 @@ enum KeyboardReturnAction: Equatable {
                     try draft.commitCandidate(chinese, remainingComposition: engine.compositionString)
                     if edited() {
                         confirmedWord = chinese
-                        if let priorEngine, engine.compositionString.isEmpty {
-                            engine.recordConfirmedSelection(.init(pinyin: priorEngine.pinyin, isExplicit: isExplicit),
+                        if let learningPinyin, engine.compositionString.isEmpty {
+                            engine.recordConfirmedSelection(.init(pinyin: learningPinyin, isExplicit: isExplicit),
                                                             word: chinese, at: now())
                         }
                     }
@@ -1662,7 +1817,11 @@ enum KeyboardReturnAction: Equatable {
         }
         if !draft.composition.isEmpty, let engine {
             if engine.compositionString == draft.composition { engine.backspace(); try? draft.setComposition(engine.compositionString, forceRevision: true) }
-            else { draft.deleteBackward(); engine.reset(); _ = engine.typeASCII(draft.composition) }
+            else {
+                draft.deleteBackward(); engine.reset()
+                if LocalPinyinEngine.isT9Input(draft.composition) { _ = engine.typeT9(draft.composition) }
+                else { _ = engine.typeASCII(draft.composition) }
+            }
         } else { draft.deleteBackward() }
         edited()
     }
@@ -1678,14 +1837,22 @@ enum KeyboardReturnAction: Equatable {
         } else {
             shortened = String(previous.dropLast())
             engine?.reset()
-            _ = engine?.typeASCII(shortened)
+            if LocalPinyinEngine.isT9Input(shortened) { _ = engine?.typeT9(shortened) }
+            else { _ = engine?.typeASCII(shortened) }
         }
 
         // Keep the old composition and its binding until the host confirms
         // the edit. A host that ignores an empty mark can otherwise leave
         // visible pinyin behind with no keyboard state to edit it.
         if let mark = nativeHostMark {
-            let shortenedMark = shortened.utf8.count <= LocalPinyinEngine.maximumCompositionBytes ? shortened : ""
+            let shortenedMark: String
+            if shortened.isEmpty || shortened.utf8.count > LocalPinyinEngine.maximumCompositionBytes {
+                shortenedMark = ""
+            } else if let engine, engine.isT9Active, engine.compositionString == shortened {
+                shortenedMark = engine.t9DisplayComposition
+            } else {
+                shortenedMark = shortened
+            }
             applying = true
             defer { applying = false }
             guard let p = proxy(),
@@ -1750,7 +1917,10 @@ enum KeyboardReturnAction: Equatable {
     }
 
     private func returnAction(for trait: UIReturnKeyType?) -> KeyboardReturnAction {
-        if hasComposition { return longSpellingNotice == nil ? .composition : .rawSpelling }
+        if hasComposition {
+            if isT9Composing { return .t9Confirm }
+            return longSpellingNotice == nil ? .composition : .rawSpelling
+        }
         if state == .aiComposing, !draft.committedText.isEmpty { return .draftNewline }
         if let trait, trait != .default, trait != .emergencyCall { return .hostAction(trait) }
         return state == .hostEditing || canUndoHostInsertion ? .hostNewline : .draftNewline
@@ -1769,6 +1939,7 @@ enum KeyboardReturnAction: Equatable {
             notice = "宿主回车功能已变化，请重新核对按键。"; return
         }
         switch expected {
+        case .t9Confirm: confirmT9Pinyin()
         case .composition, .rawSpelling, .draftNewline: newline()
         case .hostNewline, .hostAction:
             guard let p else { return }
@@ -1819,11 +1990,15 @@ enum KeyboardReturnAction: Equatable {
     }
     private func commitRawSpelling() throws -> Bool {
         guard !foreignHostComposition, compositionIsSynchronized() else { return false }
-        guard (engine?.fixedText ?? "").isEmpty else {
-            notice = "已有部分中文选词，请先完成或撤销选词；拼音和中文均保留。"
-            return false
+        let isT9 = engine?.isT9Active == true
+        if !isT9 {
+            guard (engine?.fixedText ?? "").isEmpty else {
+                notice = "已有部分中文选词，请先完成或撤销选词；拼音和中文均保留。"
+                return false
+            }
         }
-        let spelling = compositionText
+        let spelling = isT9 ? (engine?.t9ConfirmablePinyin ?? compositionText) : compositionText
+        let priorComposition = compositionText
         if state == .hostEditing {
             let anchor = try anchorForComposition()
             let previousEngine = engine?.compositionState()
@@ -1831,7 +2006,7 @@ enum KeyboardReturnAction: Equatable {
             do { try commitHostText(spelling, anchor: anchor) }
             catch {
                 if hostPendingInput == nil {
-                    hostComposition = spelling
+                    hostComposition = priorComposition
                     if let previousEngine { try? engine?.restore(previousEngine) }
                 }
                 throw error
@@ -1954,7 +2129,7 @@ enum KeyboardReturnAction: Equatable {
     private func updateCandidates() {
         refreshEmailDomains()
         if english || foreignHostComposition {
-            candidateGeneration = UUID(); fixedText = ""; candidates = []
+            candidateGeneration = UUID(); fixedText = ""; candidates = []; t9Syllables = []
             updateEnglishCandidates()
             return
         }
@@ -1964,8 +2139,12 @@ enum KeyboardReturnAction: Equatable {
         if compositionText.isEmpty {
             predictions = engine?.predictions(after: state == .hostEditing ? lastHostWord : draft.committedPrefix, limit: 18) ?? []
             candidates = []
+            t9Syllables = []
         } else {
-            predictions = []; candidates = engine?.compositionString == compositionText ? engine?.candidatePage(offset: page * 6, limit: 6) ?? [] : []
+            predictions = []
+            let synced = engine?.compositionString == compositionText
+            candidates = synced ? (engine?.candidatePage(offset: page * 6, limit: 6) ?? []) : []
+            t9Syllables = (synced && engine?.isT9Active == true) ? (engine?.t9Syllables ?? []) : []
         }
     }
     func clearDraft() {
@@ -2121,7 +2300,7 @@ enum KeyboardReturnAction: Equatable {
         let base = anchor.point
         let raw = UIKitHostDocument(p).point
         guard nativeHostMark?.matches(raw) ?? (raw == base) else { return }
-        let text = hostComposition
+        let text = displayCompositionText
         let previous = nativeHostMark
         // Keep the expected spelling even when the immediate readback is
         // still unmarked. Let a delayed first mark settle before probing.

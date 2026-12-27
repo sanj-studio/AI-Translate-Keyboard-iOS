@@ -17,11 +17,12 @@ public struct KeyboardDraftDisplay: Equatable, Sendable {
     public let text: String
     public let caretUTF16: Int
     public let compositionRange: NSRange
-    public init(draft: KeyboardDraftBuffer) {
+    public init(draft: KeyboardDraftBuffer, compositionOverride: String? = nil) {
         let offset = draft.insertionOffsetUTF16
         let source = draft.committedText as NSString
-        text = source.substring(to: offset) + draft.composition + source.substring(from: offset)
-        compositionRange = NSRange(location: offset, length: (draft.composition as NSString).length)
+        let shownComposition = compositionOverride ?? draft.composition
+        text = source.substring(to: offset) + shownComposition + source.substring(from: offset)
+        compositionRange = NSRange(location: offset, length: (shownComposition as NSString).length)
         caretUTF16 = offset + compositionRange.length
     }
     public init(composition: String) {

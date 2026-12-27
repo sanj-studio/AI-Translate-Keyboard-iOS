@@ -81,8 +81,22 @@ import XCTest
 
         XCTAssertTrue(visible("keyboard.status").exists)
         XCTAssertTrue(visible("keyboard.openSystemSettings").exists)
-        XCTAssertTrue(visible("keyboard.inputLayout").exists)
-        XCTAssertTrue(visible("keyboard.inputLayout.t9Placeholder").exists)
+        let qwertyOption = visible("keyboard.inputLayout.qwerty26")
+        let t9Option = visible("keyboard.inputLayout.t9NineKey")
+        XCTAssertTrue(qwertyOption.exists)
+        XCTAssertTrue(t9Option.exists)
+        XCTAssertTrue(qwertyOption.label.contains("全键盘（26 键）"))
+        XCTAssertTrue(t9Option.label.contains("九宫格（9 键）"))
+
+        // Switch to T9 9-key layout and verify selection, then restore to 26-key.
+        t9Option.tap()
+        dismissKnownContainerWarning()
+        XCTAssertTrue(t9Option.isSelected)
+        attach("tab2-keyboard-settings-t9-selected")
+        qwertyOption.tap()
+        dismissKnownContainerWarning()
+        XCTAssertTrue(qwertyOption.isSelected)
+
         XCTAssertTrue(visible("settings.sourceLanguage").exists)
         XCTAssertTrue(visible("settings.targetLanguage").exists)
         XCTAssertTrue(visible("settings.receiveSourceLanguage").exists)

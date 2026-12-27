@@ -28,10 +28,19 @@ struct AppStoreReadinessTests {
         let legacy = Data(#"{"target":{"code":"vi","name":"越南语"}}"#.utf8)
         let decoded = try JSONDecoder().decode(TranslationSettings.self, from: legacy)
         #expect(decoded.inputLayout == .qwerty26)
-        #expect(decoded.inputLayout.title == "全拼 26 键")
+        #expect(decoded.inputLayout.title == "全键盘（26 键）")
+        #expect(KeyboardInputLayout.t9NineKey.title == "九宫格（9 键）")
         let encoded = try JSONEncoder().encode(decoded)
         let roundTripped = try JSONDecoder().decode(TranslationSettings.self, from: encoded)
         #expect(roundTripped.inputLayout == .qwerty26)
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("transkey-layout-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try SharedStore(directory: dir, migratesRetiredProvider: true)
+        let updated = try store.updateSettings { $0.inputLayout = .t9NineKey }
+        #expect(updated.inputLayout == .t9NineKey)
+        let reloaded = try SharedStore(directory: dir, migratesRetiredProvider: true).settings()
+        #expect(reloaded.inputLayout == .t9NineKey)
     }
 
     @Test func shortPhraseTranslationCacheClearRemovesEntriesAndAllowsReuse() throws {

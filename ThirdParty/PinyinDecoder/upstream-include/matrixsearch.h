@@ -390,6 +390,8 @@ class MatrixSearch {
 
   bool get_xi_an_switch();
 
+  DictTrie* get_dict_trie() const { return dict_trie_; }
+
   // Reset the search space. Equivalent to reset_search(0).
   // If inited, always return true;
   bool reset_search();

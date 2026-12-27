@@ -59,16 +59,19 @@ public struct TranslationLanguage: Codable, Hashable, Sendable, Identifiable {
 
 public enum KeyboardInputLayout: String, Codable, CaseIterable, Sendable, Identifiable {
     case qwerty26
+    case t9NineKey
 
     public var id: String { rawValue }
     public var title: String {
         switch self {
-        case .qwerty26: "全拼 26 键"
+        case .qwerty26: "全键盘（26 键）"
+        case .t9NineKey: "九宫格（9 键）"
         }
     }
     public var detail: String {
         switch self {
         case .qwerty26: "标准全键盘拼音与英文输入"
+        case .t9NineKey: "中文九宫格 T9 拼音，切英文自动展示 26 键"
         }
     }
 }
