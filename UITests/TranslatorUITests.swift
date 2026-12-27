@@ -1,153 +1,206 @@
 import XCTest
 
 @MainActor final class TranslatorUITests: XCTestCase {
-    override func setUpWithError() throws { continueAfterFailure = false }
-    func testTwoTabsAndSafeEmptySend() {
-        let app = XCUIApplication(); app.launch()
-        XCTAssertTrue(app.navigationBars["发送翻译"].waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["send.translate"].isEnabled)
-        XCTAssertFalse(app.tabBars.buttons["接收翻译"].exists)
-        app.tabBars.buttons["设置中心"].tap()
-        XCTAssertTrue(app.navigationBars["设置中心"].exists)
-        XCTAssertTrue(app.staticTexts["Gemini"].exists)
-        XCTAssertFalse(app.buttons["settings.aiProvider"].exists)
-        let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "settings"; shot.lifetime = .keepAlways; add(shot)
-    }
-    func testCleanCheckoutLaunchesWithoutCloudCredentials() {
-        let app = XCUIApplication()
-        app.launch()
-        let settings = app.tabBars.buttons["设置中心"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 10))
-        XCTAssertFalse(app.buttons["send.translate"].isEnabled)
-        settings.tap()
-        XCTAssertTrue(app.navigationBars["设置中心"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.descendants(matching: .any)["settings.aiProvider"].firstMatch.exists)
-    }
-    func testRealUIKitInputAndLongText() {
-        let app = XCUIApplication(); app.launch()
-        app.buttons["send.keyboardLab"].tap()
-        let input = app.textViews["lab.input"]
-        XCTAssertTrue(input.waitForExistence(timeout: 5)); input.tap()
-        let original = input.value as? String ?? ""
-        let englishLabels = ["English (UK)", "English (US)", "英语（英国）", "英语（美国）"]
-        func assertInsertion(_ fragment: String, after: String, before: String) {
-            XCTAssertTrue(after.contains(fragment), "The public fragment must actually be inserted.")
-            XCTAssertEqual(after.count, before.count + fragment.count)
-            XCTAssertEqual(after.replacingOccurrences(of: fragment, with: ""), before)
-        }
+    private let app = XCUIApplication()
+
+    override func setUp() async throws {
+        continueAfterFailure = false
         #if targetEnvironment(simulator)
-        // Keep the original generic simulator contract; no Sogou/Pinyin/AI registration required.
-        if app.buttons["keyboard.globe"].exists {
-            app.buttons["keyboard.globe"].press(forDuration: 1)
-            let english = app.descendants(matching: .any).matching(NSPredicate(
-                format: "label BEGINSWITH %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@ OR label BEGINSWITH %@",
-                englishLabels[0], englishLabels[1], englishLabels[2], englishLabels[3])).firstMatch
-            XCTAssertTrue(english.waitForExistence(timeout: 5)); english.tap()
-        }
-        input.typeText(" Hello")
-        assertInsertion(" Hello", after: input.value as? String ?? "", before: original)
-        #else
-        XCTAssertEqual(original, "今天晚上一起吃饭吗？")
-        func openExistingList() -> Bool {
-            let globe = app.buttons["keyboard.globe"].exists ? app.buttons["keyboard.globe"] :
-                (app.buttons["下一个键盘"].exists ? app.buttons["下一个键盘"] : app.buttons["Next keyboard"])
-            guard globe.waitForExistence(timeout: 3) else { return false }
-            globe.press(forDuration: 1)
-            return true
-        }
-        if openExistingList() {
-            let english = englishLabels.lazy.map { app.cells.matching(NSPredicate(format: "label BEGINSWITH %@", $0)).firstMatch }
-                .first { $0.exists }
-            let pinyin = app.cells["简体拼音"]
-            let sogou = app.cells.matching(NSPredicate(format: "label BEGINSWITH %@", "搜狗输入法")).firstMatch
-            print("V05_EXISTING_KEYBOARD_PICKER", ["appleUK":app.cells["English (UK)"].exists, "pinyin":pinyin.exists, "sogou":sogou.exists])
-            let picker = XCTAttachment(screenshot: app.screenshot()); picker.name = "v05-existing-keyboard-picker-no-settings-changed"; picker.lifetime = .keepAlways; add(picker)
-            var currentDraft = original
-            if let english {
-                english.tap()
-                XCTAssertTrue((input.value as? String) == currentDraft)
-                input.typeText(" Hello")
-                let afterEnglish = input.value as? String ?? ""
-                assertInsertion(" Hello", after: afterEnglish, before: currentDraft)
-                currentDraft = afterEnglish
-                print("V05_APPLE_ENGLISH_INPUT_PRESERVED true")
-                XCTAssertTrue(openExistingList())
-                XCTAssertTrue(english.isSelected, "Apple English must be the active mode, not only an installed option.")
-            } else {
-                print("V05_APPLE_ENGLISH NOT_TESTED: no existing UK/US or localized option; settings unchanged")
-            }
-            if pinyin.exists {
-                pinyin.tap()
-                XCTAssertTrue((input.value as? String) == currentDraft)
-                print("V05_APPLE_PINYIN_SWITCH_PRESERVED true; Chinese composition not tested")
-                XCTAssertTrue(openExistingList())
-                XCTAssertTrue(pinyin.isSelected, "Apple Pinyin must be the active mode.")
-            } else {
-                print("V05_APPLE_PINYIN NOT_TESTED: not in the existing picker; settings unchanged")
-            }
-            if sogou.exists {
-                sogou.tap()
-                XCTAssertTrue((input.value as? String) == currentDraft)
-                input.typeText(" 123")
-                let afterSogou = input.value as? String ?? ""
-                assertInsertion(" 123", after: afterSogou, before: currentDraft)
-                currentDraft = afterSogou
-                print("V05_SOGOU_PUBLIC_DIGITS_PRESERVED true; Chinese composition not tested")
-                XCTAssertTrue(openExistingList())
-                XCTAssertTrue(sogou.isSelected, "Sogou must be the active mode, not a system-keyboard fallback.")
-            } else {
-                print("V05_SOGOU NOT_TESTED: not in the existing picker; settings unchanged")
-            }
-            let ai = app.cells.matching(NSPredicate(format: "label BEGINSWITH %@", "AI Translate")).firstMatch
-            if ai.exists {
-                ai.tap()
-                XCTAssertTrue(app.buttons["draft.key.q"].waitForExistence(timeout: 8))
-                XCTAssertTrue((input.value as? String) == currentDraft)
-                print("V05_RETURN_TO_AI_PRESERVED true; no Capture/Apply/Send")
-            } else {
-                print("V05_RETURN_TO_AI NOT_TESTED: not in the existing picker; settings unchanged")
-                input.tap() // Dismiss the picker without adding/registering a keyboard.
-            }
-        } else {
-            print("V05_KEYBOARD_MODES NOT_TESTED: no existing switcher; generic public input only")
-            input.typeText(" Hello")
-            assertInsertion(" Hello", after: input.value as? String ?? "", before: original)
-        }
+        XCUIDevice.shared.orientation = .portrait
         #endif
-        app.buttons["lab.longText"].tap()
-        XCTAssertGreaterThan((input.value as? String)?.count ?? 0, 900)
-        let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "long-text-input"; shot.lifetime = .keepAlways; add(shot)
     }
-    func testSecureFieldUsesSystemKeyboard() {
-        let app = XCUIApplication(); app.launch()
-        app.buttons["send.keyboardLab"].tap()
-        app.buttons["lab.secureEntry"].tap()
-        let secure = app.secureTextFields["lab.secure"]
-        XCTAssertTrue(secure.waitForExistence(timeout: 5)); secure.tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-        XCTAssertFalse(app.buttons["keyboard.capture"].exists)
-        let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "secure-system-keyboard"; shot.lifetime = .keepAlways; add(shot)
+
+    func testThreeTabMainAppRemovesLegacyTestTabs() {
+        app.launch()
+        dismissKnownContainerWarning()
+
+        XCTAssertTrue(app.tabBars.buttons["界面设置"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.tabBars.buttons["键盘设置"].exists)
+        XCTAssertTrue(app.tabBars.buttons["AI 设置"].exists)
+        XCTAssertEqual(app.tabBars.buttons.count, 3)
+
+        XCTAssertFalse(app.tabBars.buttons["发送翻译"].exists)
+        XCTAssertFalse(app.tabBars.buttons["接收翻译"].exists)
+        XCTAssertFalse(app.tabBars.buttons["设置中心"].exists)
+
+        XCTAssertTrue(app.navigationBars["界面设置"].waitForExistence(timeout: 5))
+        attach("tab1-interface-settings")
+
+        app.tabBars.buttons["键盘设置"].tap()
+        XCTAssertTrue(app.navigationBars["键盘设置"].waitForExistence(timeout: 5))
+        attach("tab2-keyboard-settings")
+
+        app.tabBars.buttons["AI 设置"].tap()
+        XCTAssertTrue(app.navigationBars["AI 设置"].waitForExistence(timeout: 5))
+        attach("tab3-ai-settings")
     }
-    func testNativeOAuthLoopbackTransport() {
-        let app = XCUIApplication(); app.launch()
-        app.tabBars.buttons["设置中心"].tap()
-        app.swipeUp()
-        app.buttons["settings.oauthProbe"].tap()
-        app.buttons["oauth.probe.start"].tap()
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        for label in ["继续", "Continue"] {
-            let button = springboard.alerts.buttons[label]
-            if button.waitForExistence(timeout: 2) { button.tap(); break }
+
+    func testInterfaceTabLivePreviewReflectsButtonToggles() {
+        app.launch()
+        dismissKnownContainerWarning()
+        XCTAssertTrue(app.navigationBars["界面设置"].waitForExistence(timeout: 10))
+
+        let preview = element("interface.preview")
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+
+        let pasteSwitch = visible("settings.showToolbarPasteButton")
+        let emojiSwitch = visible("settings.showEmojiButton")
+        let previewPaste = element("interface.preview.pasteButton")
+        let previewEmoji = element("interface.preview.emojiButton")
+
+        // Ensure both start ON for deterministic verification
+        if !isSwitchOn(pasteSwitch) { tapSwitch(pasteSwitch) }
+        if !isSwitchOn(emojiSwitch) { tapSwitch(emojiSwitch) }
+        XCTAssertTrue(previewPaste.waitForExistence(timeout: 3))
+        XCTAssertTrue(previewEmoji.waitForExistence(timeout: 3))
+
+        // Toggle paste OFF -> preview paste icon disappears while emoji remains
+        tapSwitch(pasteSwitch)
+        XCTAssertTrue(waitForDisappearance(previewPaste, timeout: 3))
+        XCTAssertTrue(previewEmoji.exists)
+
+        // Toggle emoji OFF -> both preview buttons hidden
+        tapSwitch(emojiSwitch)
+        XCTAssertTrue(waitForDisappearance(previewEmoji, timeout: 3))
+        XCTAssertFalse(previewPaste.exists)
+        attach("tab1-preview-both-hidden")
+
+        // Restore both ON -> both preview buttons reappear
+        tapSwitch(pasteSwitch)
+        tapSwitch(emojiSwitch)
+        XCTAssertTrue(previewPaste.waitForExistence(timeout: 3))
+        XCTAssertTrue(previewEmoji.waitForExistence(timeout: 3))
+    }
+
+    func testKeyboardSettingsTabLayoutLanguagesCacheAndDiagnostics() {
+        app.launch()
+        dismissKnownContainerWarning()
+
+        app.tabBars.buttons["键盘设置"].tap()
+        XCTAssertTrue(app.navigationBars["键盘设置"].waitForExistence(timeout: 5))
+
+        XCTAssertTrue(visible("keyboard.status").exists)
+        XCTAssertTrue(visible("keyboard.openSystemSettings").exists)
+        XCTAssertTrue(visible("keyboard.inputLayout").exists)
+        XCTAssertTrue(visible("keyboard.inputLayout.t9Placeholder").exists)
+        XCTAssertTrue(visible("settings.sourceLanguage").exists)
+        XCTAssertTrue(visible("settings.targetLanguage").exists)
+        XCTAssertTrue(visible("settings.receiveSourceLanguage").exists)
+        XCTAssertTrue(visible("settings.receiveTargetLanguage").exists)
+        XCTAssertTrue(visible("settings.clearPinyinLearning").exists)
+        XCTAssertTrue(visible("keyboard.phraseCacheCount").exists)
+        XCTAssertTrue(visible("keyboard.clearPhraseCache").exists)
+
+        let diagnostics = visible("keyboard.diagnostics")
+        diagnostics.tap()
+        XCTAssertTrue(app.navigationBars["脱敏诊断日志"].waitForExistence(timeout: 5))
+        XCTAssertTrue(element("diagnostics.gemini").waitForExistence(timeout: 3))
+        XCTAssertTrue(element("settings.openAIDiagnostics").exists)
+    }
+
+    func testAISettingsTabGeminiGuideEngineSwitchingAndPrivacyLinks() {
+        app.launch()
+        dismissKnownContainerWarning()
+
+        app.tabBars.buttons["AI 设置"].tap()
+        XCTAssertTrue(app.navigationBars["AI 设置"].waitForExistence(timeout: 5))
+
+        // Collapsible 3-step Gemini guide card at top
+        let guide = visible("ai.geminiGuide")
+        let studioLink = element("ai.geminiGuide.openStudio")
+        XCTAssertFalse(studioLink.exists, "Gemini guide card starts collapsed by default.")
+        guide.tap()
+        XCTAssertTrue(studioLink.waitForExistence(timeout: 4), "Expanding guide card reveals direct AI Studio link.")
+        attach("tab3-gemini-guide-expanded")
+        guide.tap()
+        XCTAssertTrue(waitForDisappearance(studioLink, timeout: 4), "Tapping again collapses the guide card.")
+
+        // Engine picker switches cleanly across Apple Local, Gemini AI, and OpenAI
+        let providerPicker = visible("settings.aiProvider")
+        providerPicker.tap()
+        let geminiOption = app.buttons["Gemini AI"]
+        XCTAssertTrue(geminiOption.waitForExistence(timeout: 4))
+        geminiOption.tap()
+        dismissKnownContainerWarning()
+        XCTAssertTrue(visible("settings.geminiKey").exists)
+        XCTAssertTrue(visible("ai.testConnection").exists)
+
+        visible("settings.aiProvider").tap()
+        let openAIOption = app.buttons["OpenAI"]
+        XCTAssertTrue(openAIOption.waitForExistence(timeout: 4))
+        openAIOption.tap()
+        dismissKnownContainerWarning()
+        XCTAssertTrue(visible("settings.openAIKey").exists)
+        XCTAssertTrue(visible("ai.testConnection").exists)
+
+        visible("settings.aiProvider").tap()
+        let appleOption = app.buttons["Apple 本地翻译"]
+        XCTAssertTrue(appleOption.waitForExistence(timeout: 4))
+        appleOption.tap()
+        dismissKnownContainerWarning()
+        XCTAssertTrue(visible("settings.localLanguages").exists)
+        XCTAssertTrue(visible("ai.testConnection").exists)
+
+        // Bottom Privacy & Data section with policy & support links
+        XCTAssertTrue(visible("ai.privacyPolicy").exists)
+        XCTAssertTrue(visible("ai.supportLink").exists)
+    }
+
+    private func element(_ id: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    @discardableResult private func visible(_ id: String) -> XCUIElement {
+        let item = element(id)
+        if item.waitForExistence(timeout: 2), item.isHittable { return item }
+        for _ in 0..<8 {
+            app.swipeUp()
+            if item.exists, item.isHittable { return item }
         }
-        let link = app.webViews.links["完成本地回调测试"]
-        XCTAssertTrue(link.waitForExistence(timeout: 10), app.debugDescription)
-        link.tap()
-        let done = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label BEGINSWITH %@", "PASS："), object: app.staticTexts["oauth.probe.status"])
-        XCTAssertEqual(XCTWaiter.wait(for: [done], timeout: 8), .completed, app.debugDescription)
-        let shot = XCTAttachment(screenshot: app.screenshot()); shot.name = "native-oauth-transport-only"; shot.lifetime = .keepAlways; add(shot)
+        for _ in 0..<8 {
+            app.swipeDown()
+            if item.exists, item.isHittable { return item }
+        }
+        XCTFail("Expected element not reachable: \(id)")
+        return item
     }
-    /// Physical-device pending-request safety only; never generates or injects a translation.
-    /// V0.4 changed capture behavior: an unselected long draft must remain local even
-    /// when the user has enabled direct ChatGPT access. No translation fixture is injected.
-    /// V0.7 defaults to independent input; legacy proxy tests explicitly exercise the retained mode.
+
+    private func isSwitchOn(_ item: XCUIElement) -> Bool {
+        if let value = item.value as? String {
+            return value == "1" || value == "true"
+        }
+        return false
+    }
+
+    private func tapSwitch(_ item: XCUIElement) {
+        item.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
+        dismissKnownContainerWarning()
+    }
+
+    private func waitForDisappearance(_ item: XCUIElement, timeout: TimeInterval) -> Bool {
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: item)
+        return XCTWaiter.wait(for: [gone], timeout: timeout) == .completed
+    }
+
+    private func dismissKnownContainerWarning() {
+        let alert = app.alerts.firstMatch
+        guard alert.waitForExistence(timeout: 1) else { return }
+        let message = "共享容器不可用。请检查 App Group 签名；键盘需允许完全访问。"
+        for _ in 0..<2 {
+            guard alert.exists else { return }
+            guard alert.staticTexts["操作提示"].exists, alert.staticTexts[message].exists,
+                  alert.buttons["知道了"].exists, alert.buttons.count == 1 else {
+                return
+            }
+            alert.buttons["知道了"].tap()
+            _ = waitForDisappearance(alert, timeout: 2)
+        }
+    }
+
+    private func attach(_ name: String) {
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
 }

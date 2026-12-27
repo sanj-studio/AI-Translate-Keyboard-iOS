@@ -20,6 +20,7 @@ public struct SharedStore: Sendable {
     }
 
     static let appBundleID = bundleSetting("AICTAppBundleIdentifier") ?? "com.sanj.transkey"
+    static let keyboardBundleID = appBundleID + ".keyboard"
     public static let groupID = bundleSetting("AICTAppGroupIdentifier") ?? "group." + appBundleID
     static let keychainPrefix = bundleSetting("AICTKeychainPrefix") ?? ""
     static let sharedKeychainGroup = keychainPrefix + groupID

@@ -1,277 +1,211 @@
 import SwiftUI
+import UIKit
 
 struct ContentView: View {
     @Environment(AppModel.self) private var model
+
     var body: some View {
         TabView {
-            SendTranslationView().tabItem { Label("发送翻译", systemImage: "keyboard") }
-            ReceiveTranslationTestView().tabItem { Label("接收翻译", systemImage: "text.bubble") }
-            SettingsView().tabItem { Label("设置中心", systemImage: "gearshape") }
+            InterfaceSettingsView()
+                .tabItem { Label("界面设置", systemImage: "slider.horizontal.3") }
+            KeyboardSettingsView()
+                .tabItem { Label("键盘设置", systemImage: "keyboard") }
+            AISettingsView()
+                .tabItem { Label("AI 设置", systemImage: "sparkles") }
         }
         .tint(.indigo)
+        .onChange(of: model.settings) { _, _ in
+            model.saveSettings()
+        }
         .alert("操作提示", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
             Button("知道了") { model.error = nil }
         } message: { Text(model.error ?? "") }
     }
 }
 
-struct SendTranslationView: View {
+// MARK: - Tab 1: 界面设置
+
+struct InterfaceSettingsView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var draft = ""
+
+    private var shortTargetName: String {
+        let target = model.settings.target
+        if target == .chinese { return "中文" }
+        return String(target.name.prefix(2))
+    }
+
     var body: some View {
+        @Bindable var model = model
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    LabeledContent("翻译引擎", value: model.settings.selectedProvider.displayName)
-                        .accessibilityIdentifier("send.engine")
-                    if model.selectedCloudProviderMissingKey {
-                        HStack(alignment: .top, spacing: 8) {
-                            Image(systemName: "info.circle").foregroundStyle(.secondary)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("尚未配置 \(model.settings.selectedProvider.displayName) API Key，点击翻译将自动使用 Apple 本地翻译。")
-                                    .font(.footnote).foregroundStyle(.secondary)
-                                Button("切换为 Apple 本地翻译") {
-                                    model.settings.selectedProvider = .appleLocal
-                                    model.saveSettings()
-                                }
-                                .font(.footnote.weight(.medium))
-                            }
-                        }
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
-                    }
-                    Text("待翻译原文").font(.headline)
-                    TextEditor(text: Binding(get: { draft }, set: { text in
-                        if !draft.utf8.elementsEqual(text.utf8) { model.invalidateSendDraft() }
-                        draft = text
-                    })).frame(minHeight: 130).padding(8)
-                        .background(.background).clipShape(RoundedRectangle(cornerRadius: 12))
-                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(.quaternary))
-                        .accessibilityIdentifier("send.source")
-                    Button {
-                        let startedAt = DispatchTime.now()
-                        if model.prepare(text: draft) {
-                            model.translatePrepared(startedAt: startedAt)
-                        }
-                    } label: {
-                        HStack {
-                            Label(model.translationWorking ? "翻译中…" : "翻译", systemImage: "sparkles")
-                            if model.translationWorking { ProgressView().controlSize(.small) }
-                        }.frame(maxWidth: .infinity)
-                    }.buttonStyle(.borderedProminent).disabled(model.translationWorking || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        .accessibilityIdentifier("send.translate")
-                    if let pending = model.pending {
-                        GroupBox("AI 翻译结果预览") {
-                            VStack(alignment: .leading, spacing: 12) {
-                                Text("\(pending.request.settings.source.name) → \(pending.request.settings.target.name) · \(pending.request.settings.selectedProvider.displayName)")
-                                    .font(.caption).foregroundStyle(.secondary)
-                                Text(pending.result?.text ?? (model.translationWorking ? "等待译文…" : "译文尚未就绪，原文已保留。可重新翻译或取消。"))
-                                    .textSelection(.enabled).accessibilityIdentifier("send.preview")
-                                if let result = pending.result {
-                                    Text(result.provider).font(.caption).foregroundStyle(.secondary)
-                                        .accessibilityIdentifier("send.resultProvider")
-                                    if let elapsed = (model.timingRecords.last(where: { $0.requestID == result.requestID })
-                                        ?? model.translationCandidates.finishedTiming.flatMap { $0.requestID == result.requestID ? $0 : nil })?.availableMilliseconds {
-                                        LabeledContent("点击到译文可用", value: elapsed.formatted(.number.precision(.fractionLength(1))) + " ms")
-                                            .font(.caption)
-                                    }
-                                }
-                                if model.translationCandidates.offerVisible {
-                                    LocalTranslationOffer(session: model.translationCandidates)
-                                }
-                                if model.translationCandidates.choosing {
-                                    TranslationCandidateChoices(session: model.translationCandidates)
-                                }
-                                if pending.request.capture != nil { Text("该请求来自译键键盘。请回到原聊天软件，在键盘中确认使用译文。").font(.footnote) }
-                                HStack {
-                                    Button("重新翻译") {
-                                        let startedAt = DispatchTime.now()
-                                        if model.prepare(text: pending.request.source, capture: pending.request.capture) {
-                                            model.translatePrepared(startedAt: startedAt)
-                                        }
-                                    }.disabled(model.translationWorking)
-                                    Button("取消", role: .cancel) { model.cancel() }
-                                }
-                            }.frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-                    Text("在聊天软件中切换到「AI翻译键盘」，输入原文并点击「发送翻译」，即可在输入框中翻译并由你确认发送。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }.padding()
-            }.navigationTitle("发送翻译")
-                .onChange(of: scenePhase) { _, phase in
-                    if phase == .background { model.invalidateSendDraft() }
+            Form {
+                Section {
+                    KeyboardToolbarPreviewCard(
+                        targetShortName: shortTargetName,
+                        showPasteButton: model.settings.showToolbarPasteButton,
+                        showEmojiButton: model.settings.showEmojiButton
+                    )
+                    .listRowInsets(EdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12))
+                    .listRowBackground(Color.clear)
+                } header: {
+                    Text("键盘顶栏与候选栏实时预览")
+                } footer: {
+                    Text("切换下方开关时，上方缩略预览会实时反映「AI翻译键盘」顶栏粘贴按钮与候选栏表情按钮的显示效果。")
                 }
-                .onDisappear { model.invalidateSendDraft() }
-                .task {
-                    while !Task.isCancelled {
-                        model.refresh()
-                        try? await Task.sleep(for: .seconds(2))
-                    }
+
+                Section {
+                    Toggle("显示工具栏粘贴按钮", isOn: $model.settings.showToolbarPasteButton.animation(.easeInOut(duration: 0.2)))
+                        .accessibilityIdentifier("settings.showToolbarPasteButton")
+                    Toggle("显示候选栏表情按钮", isOn: $model.settings.showEmojiButton.animation(.easeInOut(duration: 0.2)))
+                        .accessibilityIdentifier("settings.showEmojiButton")
+                } header: {
+                    Text("按钮显示开关")
+                } footer: {
+                    Text("关闭后，键盘将隐藏对应按钮以获得更宽敞的翻译与选词区域。修改会即时同步到「AI翻译键盘」。")
                 }
+            }
+            .navigationTitle("界面设置")
         }
     }
 }
 
-/// A manual main-App receive test. It never changes the keyboard receive flow,
-/// the outgoing mailbox or conversation data, and only reads clipboard on tap.
-struct ReceiveTranslationTestView: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var draft = ""
-    @State private var translated: String?
-    @State private var provider: String?
-    @State private var elapsedMilliseconds: Double?
-    @State private var candidates = TranslationCandidateSession()
-    @State private var revision = UUID()
-    @State private var error: String?
-    private var working: Bool { candidates.running }
+private struct KeyboardToolbarPreviewCard: View {
+    let targetShortName: String
+    let showPasteButton: Bool
+    let showEmojiButton: Bool
+
+    private let sampleCandidates = ["你好", "今天", "谢谢", "好的"]
+    private let decorativeKeys = ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"]
+
+    private var keyboardSurface: Color {
+        Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(red: 0x22 / 255, green: 0x23 / 255, blue: 0x27 / 255, alpha: 1)
+                : UIColor(red: 0xE1 / 255, green: 0xE2 / 255, blue: 0xE4 / 255, alpha: 1)
+        })
+    }
+
+    private var keycapSurface: Color {
+        Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(red: 0x41 / 255, green: 0x4A / 255, blue: 0x5A / 255, alpha: 0.72)
+                : UIColor(red: 0xFC / 255, green: 0xFD / 255, blue: 0xFF / 255, alpha: 0.88)
+        })
+    }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    LabeledContent("接收语言", value: "自动识别 → 中文")
-                    LabeledContent("翻译引擎", value: model.settings.selectedProvider.displayName)
-                    if model.selectedCloudProviderMissingKey {
-                        HStack(alignment: .top, spacing: 8) {
-                            Image(systemName: "info.circle").foregroundStyle(.secondary)
-                            Text("尚未配置 \(model.settings.selectedProvider.displayName) API Key，点击翻译将自动使用 Apple 本地翻译。")
-                                .font(.footnote).foregroundStyle(.secondary)
-                        }
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
-                    }
-                    HStack {
-                        Text("接收原文").font(.headline)
-                        Spacer()
-                        Button {
-                            // Clipboard read is user-initiated, never performed on view load.
-                            if let pasted = UIPasteboard.general.string {
-                                setReceiveDraft(pasted)
-                                translated = nil
-                                provider = nil
-                                elapsedMilliseconds = nil
-                                error = nil
-                            } else {
-                                error = "剪贴板没有可粘贴的文字。"
-                            }
-                        } label: {
-                            Label("粘贴", systemImage: "doc.on.clipboard")
-                        }
-                        .disabled(working)
-                        .accessibilityIdentifier("receive.paste")
-                    }
-                    TextEditor(text: Binding(get: { draft }, set: { text in setReceiveDraft(text) }))
-                        .frame(minHeight: 145)
-                        .padding(8)
-                        .background(.background)
-                        .clipShape(RoundedRectangle(cornerRadius: 12))
-                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(.quaternary))
-                        .accessibilityIdentifier("receive.source")
-                    Button {
-                        let startedAt = DispatchTime.now()
-                        startReceive(startedAt: startedAt)
-                    } label: {
-                        HStack {
-                            Label(working ? "翻译中…" : "翻译", systemImage: "sparkles")
-                            if working { ProgressView().controlSize(.small) }
-                        }.frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(working || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .accessibilityIdentifier("receive.translate")
-                    if candidates.offerVisible { LocalTranslationOffer(session: candidates) }
-                    if candidates.choosing { TranslationCandidateChoices(session: candidates) }
-                    if working {
-                        Button("取消翻译", role: .cancel) { candidates.cancel() }
-                            .accessibilityIdentifier("receive.cancel")
-                    }
+        VStack(spacing: 0) {
+            // Top toolbar strip matching StandaloneKeyboardPanel.toolbar
+            HStack(spacing: 5) {
+                Text("中 → \(targetShortName)")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .frame(width: 56, height: 28)
 
-                    if let translated {
-                        GroupBox("中文译文") {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text(translated)
-                                    .textSelection(.enabled)
-                                    .accessibilityIdentifier("receive.preview")
-                                if let provider {
-                                    Text(provider).font(.caption).foregroundStyle(.secondary)
-                                }
-                                if let elapsedMilliseconds {
-                                    LabeledContent("点击到译文可用", value: elapsedMilliseconds.formatted(.number.precision(.fractionLength(1))) + " ms")
-                                        .font(.caption)
-                                }
-                            }.frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-                    if let error {
-                        Text(error).foregroundStyle(.red)
-                            .accessibilityIdentifier("receive.error")
-                    }
-                    Text(model.effectiveTranslationEngine.appReceiveFooterText)
-                        .font(.footnote).foregroundStyle(.secondary)
-                        .accessibilityIdentifier("receive.engineFooter")
-                }.padding()
-            }
-            .navigationTitle("接收翻译")
-            .onChange(of: scenePhase) { _, phase in
-                if phase == .background { candidates.cancel() }
-            }
-            .onChange(of: model.settings) { _, _ in candidates.invalidateIfNeeded() }
-            .onDisappear { candidates.cancel() }
-        }
-    }
+                Text("发送翻译")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 26)
+                    .background(Color.indigo, in: RoundedRectangle(cornerRadius: 6))
 
-    private func setReceiveDraft(_ text: String) {
-        let edited = !draft.utf8.elementsEqual(text.utf8)
-        draft = text
-        if edited {
-            revision = UUID()
-            translated = nil; provider = nil; elapsedMilliseconds = nil
-            candidates.invalidateIfNeeded()
-        }
-    }
+                Text("接收翻译")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 26)
+                    .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 6))
 
-    private func startReceive(startedAt: DispatchTime) {
-        do {
-            let request = try TranslationRequest(source: draft, settings: model.settings.receiveSettings)
-            let capturedRevision = revision
-            translated = nil; provider = nil; elapsedMilliseconds = nil; error = nil
-            candidates.start(request, startedAt: startedAt, offerLocal: true, surface: .appReceive, validate: {
-                guard revision == capturedRevision, draft == request.source else { throw CancellationError() }
-                try model.validateReceiveConfiguration(request)
-            }, describe: AppModel.safeError, adopt: { result, _ in
-                translated = result.text
-                provider = result.provider
-                return true
-            }, finish: { outcome in
-                model.refreshTimingRecords()
-                switch outcome {
-                case .success:
-                    elapsedMilliseconds = (model.timingRecords.last(where: { $0.requestID == request.id })
-                        ?? candidates.finishedTiming.flatMap { $0.requestID == request.id ? $0 : nil })?.availableMilliseconds
-                case .failure(let failure):
-                    error = AppModel.safeError(failure)
+                if showPasteButton {
+                    Image(systemName: "doc.on.clipboard")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Color.indigo)
+                        .frame(width: 34, height: 28)
+                        .accessibilityLabel("预览粘贴按钮")
+                        .accessibilityIdentifier("interface.preview.pasteButton")
+                        .transition(.scale.combined(with: .opacity))
                 }
-            })
-        } catch { self.error = AppModel.safeError(error) }
+            }
+            .padding(.horizontal, 6)
+            .padding(.top, 7)
+            .padding(.bottom, 4)
+
+            Divider().opacity(0.45)
+
+            // Candidate bar strip matching StandaloneKeyboardPanel.contextRibbon
+            HStack(spacing: 0) {
+                HStack(spacing: 14) {
+                    ForEach(sampleCandidates, id: \.self) { word in
+                        Text(word)
+                            .font(.system(size: 14, weight: .regular))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.leading, 8)
+                Spacer(minLength: 4)
+
+                if showEmojiButton {
+                    Image(systemName: "face.smiling.fill")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(Color(uiColor: .systemOrange))
+                        .frame(width: 32, height: 32)
+                        .accessibilityLabel("预览表情按钮")
+                        .accessibilityIdentifier("interface.preview.emojiButton")
+                        .transition(.scale.combined(with: .opacity))
+                }
+
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28, height: 32)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, 4)
+            .frame(height: 34)
+
+            // Subtle miniature first keycap row for spatial context
+            HStack(spacing: 4) {
+                ForEach(decorativeKeys, id: \.self) { letter in
+                    Text(letter)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 22)
+                        .background(keycapSurface, in: RoundedRectangle(cornerRadius: 4))
+                }
+            }
+            .padding(.horizontal, 6)
+            .padding(.top, 3)
+            .padding(.bottom, 7)
+            .accessibilityHidden(true)
+        }
+        .background(keyboardSurface, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(Color(uiColor: .separator).opacity(0.45), lineWidth: 0.5)
+        )
+        .animation(.easeInOut(duration: 0.2), value: showPasteButton)
+        .animation(.easeInOut(duration: 0.2), value: showEmojiButton)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("键盘顶栏与候选栏预览")
+        .accessibilityIdentifier("interface.preview")
     }
 }
 
-struct SettingsView: View {
+// MARK: - Tab 2: 键盘设置
+
+struct KeyboardSettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
     @State private var personalizationEnabled = true
     @State private var personalizationAvailable = false
     @State private var confirmingLearningClear = false
-    @State private var showingTimingBreakdown = false
-    @State private var geminiKey = ""
-    @State private var confirmingGeminiKeyDeletion = false
-    @State private var openAIKey = ""
-    @State private var confirmingOpenAIKeyDeletion = false
+    @State private var confirmingPhraseCacheClear = false
+    @State private var lexiconNotice: String?
+
     private var languageOptions: [TranslationLanguage] {
         var result = TranslationLanguage.targetLanguages + TranslationLanguage.otherLanguages
         if model.settings.target != .automatic && !result.contains(model.settings.target) {
@@ -279,7 +213,507 @@ struct SettingsView: View {
         }
         return result
     }
-    @ViewBuilder private func cloudModelRows(_ provider: AIProviderID, configured: Bool) -> some View {
+
+    private func chooseTarget(_ language: TranslationLanguage) {
+        do { try model.settings.chooseTarget(language) }
+        catch { model.error = error.localizedDescription }
+    }
+
+    var body: some View {
+        @Bindable var model = model
+        NavigationStack {
+            Form {
+                Section {
+                    HStack(spacing: 10) {
+                        Image(systemName: model.isKeyboardExtensionEnabled ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            .foregroundStyle(model.isKeyboardExtensionEnabled ? .green : .orange)
+                            .font(.title3)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(model.isKeyboardExtensionEnabled ? "已添加到系统键盘" : "尚未启用系统键盘")
+                                .font(.subheadline.weight(.semibold))
+                            Text(model.isKeyboardExtensionEnabled
+                                 ? "请确认已开启「允许完全访问」，以同步设置和发起翻译。"
+                                 : "请在系统设置中添加「AI翻译键盘」并开启「允许完全访问」。")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("keyboard.status")
+
+                    Button {
+                        if let url = URL(string: UIApplication.openSettingsURLString) {
+                            openURL(url)
+                        }
+                    } label: {
+                        Label("前往系统设置开启键盘", systemImage: "gear")
+                    }
+                    .accessibilityIdentifier("keyboard.openSystemSettings")
+                } header: {
+                    Text("系统键盘启用")
+                } footer: {
+                    Text("设置路径：设置 → 通用 → 键盘 → 键盘 → 添加新键盘 → AI翻译键盘 → 打开「允许完全访问」。原有系统键盘保持不变，轻点地球键即可切换。")
+                }
+
+                Section {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(model.settings.inputLayout.title)
+                                .font(.body)
+                            Text(model.settings.inputLayout.detail)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Label("当前默认", systemImage: "checkmark")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.indigo)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("keyboard.inputLayout")
+
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("九宫格（T9）")
+                                .foregroundStyle(.secondary)
+                            Text("已预留多布局扩展结构，方便后续版本接入")
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                        }
+                        Spacer()
+                        Text("即将支持")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("keyboard.inputLayout.t9Placeholder")
+                } header: {
+                    Text("输入布局")
+                }
+
+                Section {
+                    LabeledContent("源语言", value: TranslationLanguage.chinese.name)
+                        .accessibilityIdentifier("settings.sourceLanguage")
+                    Picker("目标语言", selection: Binding(get: { model.settings.target }, set: { chooseTarget($0) })) {
+                        ForEach(languageOptions) { Text($0.name).tag($0) }
+                    }
+                    .accessibilityIdentifier("settings.targetLanguage")
+                    Picker("发送语气", selection: $model.settings.tone) {
+                        ForEach(TranslationTone.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .accessibilityIdentifier("settings.tone")
+                } header: {
+                    Text("发送翻译语言")
+                } footer: {
+                    Text("发送翻译源语言固定为中文；在键盘顶栏可随时快速切换目标语言。")
+                }
+
+                Section {
+                    LabeledContent("原文语言", value: TranslationLanguage.automatic.name)
+                        .accessibilityIdentifier("settings.receiveSourceLanguage")
+                    LabeledContent("译文语言", value: TranslationLanguage.chinese.name)
+                        .accessibilityIdentifier("settings.receiveTargetLanguage")
+                    Picker("译文语气", selection: $model.settings.receiveTone) {
+                        ForEach(TranslationTone.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .accessibilityIdentifier("settings.receiveTone")
+                } header: {
+                    Text("接收翻译偏好")
+                } footer: {
+                    Text("接收翻译自动识别对方语言并译为简体中文，仅在主动点击粘贴时读取剪贴板。")
+                }
+
+                Section {
+                    Toggle("个性化候选排序", isOn: Binding(get: { personalizationEnabled }, set: { enabled in
+                        do {
+                            try PinyinSelectionCounts.shared().setEnabled(enabled)
+                            personalizationEnabled = enabled
+                        } catch { model.error = "无法保存候选排序设置。" }
+                    }))
+                    .accessibilityIdentifier("settings.pinyinPersonalization")
+                    .disabled(!personalizationAvailable)
+
+                    Button("清除个人词库学习记录", role: .destructive) {
+                        confirmingLearningClear = true
+                    }
+                    .disabled(!personalizationAvailable)
+                    .accessibilityIdentifier("settings.clearPinyinLearning")
+
+                    LabeledContent("短语翻译缓存", value: "\(model.phraseCacheEntryCount) 条")
+                        .accessibilityIdentifier("keyboard.phraseCacheCount")
+
+                    Button("清除短语翻译缓存", role: .destructive) {
+                        confirmingPhraseCacheClear = true
+                    }
+                    .accessibilityIdentifier("keyboard.clearPhraseCache")
+
+                    if let notice = lexiconNotice ?? model.phraseCacheNotice {
+                        Text(notice)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text("个人词库与短语缓存")
+                } footer: {
+                    Text("词频学习记录与短语翻译缓存仅保存在本机。清理后不会影响已保存的语言设置或 API Key。")
+                }
+
+                Section {
+                    NavigationLink {
+                        DiagnosticsHubView()
+                    } label: {
+                        Label("脱敏诊断日志", systemImage: "doc.text.magnifyingglass")
+                    }
+                    .accessibilityIdentifier("keyboard.diagnostics")
+                } header: {
+                    Text("诊断与排障")
+                } footer: {
+                    Text("诊断日志仅记录脱敏后的耗时、网络阶段与状态码，不包含聊天原文或 API Key。")
+                }
+            }
+            .navigationTitle("键盘设置")
+            .onAppear { reloadLocalState() }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { reloadLocalState() }
+            }
+            .confirmationDialog("清除个人词库学习记录？", isPresented: $confirmingLearningClear, titleVisibility: .visible) {
+                Button("清除学习记录", role: .destructive) {
+                    do {
+                        try PinyinSelectionCounts.shared().clear()
+                        lexiconNotice = "个人词库学习记录已清除。"
+                    } catch {
+                        model.error = "无法清除候选学习记录。"
+                    }
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("候选词将恢复基础词库排序。语言偏好与 API Key 会保留。")
+            }
+            .confirmationDialog("清除短语翻译缓存？", isPresented: $confirmingPhraseCacheClear, titleVisibility: .visible) {
+                Button("清除短语缓存", role: .destructive) {
+                    lexiconNotice = nil
+                    model.clearPhraseCache()
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("清除后，常用短语下次翻译将重新请求当前所选翻译引擎。")
+            }
+        }
+    }
+
+    private func reloadLocalState() {
+        model.refreshKeyboardExtensionStatus()
+        model.refreshPhraseCacheCount()
+        let snapshot = try? PinyinSelectionCounts.shared().load()
+        personalizationAvailable = snapshot?.version == 1
+        personalizationEnabled = snapshot?.enabled ?? true
+    }
+}
+
+// MARK: - Tab 3: AI 设置
+
+struct AISettingsView: View {
+    private static let aiStudioURL = URL(string: "https://aistudio.google.com/")!
+    private static let privacyPolicyURL = URL(string: "https://sanj-studio.github.io/AI-Translate-Keyboard-iOS/privacy.html")!
+    private static let supportURL = URL(string: "https://sanj-studio.github.io/AI-Translate-Keyboard-iOS/support.html")!
+
+    @Environment(AppModel.self) private var model
+    @State private var showingGeminiGuide = false
+    @State private var geminiKey = ""
+    @State private var confirmingGeminiKeyDeletion = false
+    @State private var openAIKey = ""
+    @State private var confirmingOpenAIKeyDeletion = false
+
+    private var appVersionText: String {
+        let shortVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.1"
+        let buildVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "123"
+        return "译键 v\(shortVersion) (Build \(buildVersion))"
+    }
+
+    var body: some View {
+        @Bindable var model = model
+        NavigationStack {
+            Form {
+                Section {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            showingGeminiGuide.toggle()
+                        }
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "key.fill")
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(.indigo)
+                                .frame(width: 28, height: 28)
+                                .background(Color.indigo.opacity(0.12), in: RoundedRectangle(cornerRadius: 7))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("1 分钟免费领 Google Gemini Key")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                Text("免绑卡免费额度 · 复制 AIza... 粘贴即可")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: showingGeminiGuide ? "chevron.up" : "chevron.down")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .contentShape(Rectangle())
+                        .padding(.vertical, 2)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("ai.geminiGuide")
+
+                    if showingGeminiGuide {
+                        VStack(alignment: .leading, spacing: 12) {
+                            guideStep(number: "1", text: "打开 Google AI Studio 并使用 Google 账号登录（提供免费额度，无需绑定信用卡）。")
+                            guideStep(number: "2", text: "在左侧或页面中点击「Get API key」→「Create API key」生成新密钥。")
+                            guideStep(number: "3", text: "复制以 AIza... 开头的 API Key，回到下方切换为 Gemini AI 并粘贴保存即可。")
+
+                            Link(destination: Self.aiStudioURL) {
+                                HStack {
+                                    Spacer()
+                                    Label("直达 Google AI Studio 获取 Key", systemImage: "arrow.up.right.square")
+                                        .font(.subheadline.weight(.semibold))
+                                    Spacer()
+                                }
+                                .padding(.vertical, 8)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .accessibilityIdentifier("ai.geminiGuide.openStudio")
+                        }
+                        .padding(.vertical, 4)
+                    }
+                }
+
+                Section {
+                    Picker("翻译引擎", selection: $model.settings.selectedProvider) {
+                        Text("Apple 本地翻译").tag(AIProviderID.appleLocal)
+                        Text("Gemini AI").tag(AIProviderID.gemini)
+                        Text("OpenAI").tag(AIProviderID.openAI)
+                    }
+                    .accessibilityIdentifier("settings.aiProvider")
+                    .onChange(of: model.settings.selectedProvider) { _, _ in
+                        geminiKey = ""
+                        openAIKey = ""
+                    }
+
+                    if model.settings.selectedProvider == .appleLocal {
+                        NavigationLink("本地语言管理") {
+                            if #available(iOS 18.0, *) {
+                                AppleTranslationLanguagesView()
+                            } else {
+                                Text("本地语言管理需要 iOS 18 或更新版本。")
+                                    .navigationTitle("本地语言管理")
+                            }
+                        }
+                        .accessibilityIdentifier("settings.localLanguages")
+                    }
+                } header: {
+                    Text("翻译引擎")
+                } footer: {
+                    switch model.settings.selectedProvider {
+                    case .appleLocal:
+                        Text("默认使用 Apple 设备端本地翻译，无需配置 API Key 即可使用，原文不离开本机。")
+                    case .gemini:
+                        Text("使用你自己的 Google Gemini API Key，聊天口语更自然；未配置 Key 时会自动回退到 Apple 本地翻译。")
+                    case .openAI:
+                        Text("使用你自己的 OpenAI API Key，支持官方文本模型；未配置 Key 时会自动回退到 Apple 本地翻译。")
+                    default:
+                        Text("可随时切换翻译引擎，设置会实时同步到键盘。")
+                    }
+                }
+
+                if model.settings.selectedProvider == .gemini {
+                    Section("Gemini AI 配置") {
+                        LabeledContent("API Key", value: model.geminiKeyConfigured ? "已保存" : "未配置")
+                            .accessibilityIdentifier("settings.geminiStatus")
+                        SecureField("粘贴 AIza... 开头的 Gemini API Key", text: $geminiKey)
+                            .keyboardType(.asciiCapable)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .privacySensitive()
+                            .accessibilityIdentifier("settings.geminiKey")
+                        Button("保存 API Key") {
+                            let key = geminiKey
+                            geminiKey = ""
+                            model.saveGeminiKey(key)
+                        }
+                        .disabled(geminiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .accessibilityIdentifier("settings.saveGeminiKey")
+                        if let error = model.geminiKeyError {
+                            Text(error).font(.footnote).foregroundStyle(.red)
+                        }
+                        cloudModelRows(.gemini, configured: model.geminiKeyConfigured)
+                        if model.geminiKeyConfigured {
+                            Button("删除本机 Gemini Key", role: .destructive) {
+                                confirmingGeminiKeyDeletion = true
+                            }
+                            .accessibilityIdentifier("settings.deleteGeminiKey")
+                        }
+                    }
+                }
+
+                if model.settings.selectedProvider == .openAI {
+                    Section("OpenAI 配置") {
+                        LabeledContent("API Key", value: model.openAIKeyConfigured ? "已保存" : "未配置")
+                            .accessibilityIdentifier("settings.openAIStatus")
+                        SecureField("输入 OpenAI API Key", text: $openAIKey)
+                            .textContentType(nil)
+                            .keyboardType(.asciiCapable)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .privacySensitive()
+                            .disabled(model.openAIBusy)
+                            .accessibilityIdentifier("settings.openAIKey")
+                        Button("保存 API Key") {
+                            let key = openAIKey
+                            openAIKey = ""
+                            model.saveOpenAIKey(key)
+                        }
+                        .disabled(model.openAIBusy || openAIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .accessibilityIdentifier("settings.saveOpenAIKey")
+                        cloudModelRows(.openAI, configured: model.openAIKeyConfigured)
+                        if model.openAIKeyConfigured {
+                            Button("删除本机 OpenAI API Key", role: .destructive) {
+                                confirmingOpenAIKeyDeletion = true
+                            }
+                            .disabled(model.openAIBusy)
+                            .accessibilityIdentifier("settings.deleteOpenAIKey")
+                        }
+                    }
+                }
+
+                Section {
+                    Button {
+                        Task { await model.testSelectedEngineConnection() }
+                    } label: {
+                        HStack(spacing: 8) {
+                            Label(model.isTestingConnection ? "正在测试连接…" : "测试连接", systemImage: "bolt.horizontal.circle")
+                            Spacer()
+                            if model.isTestingConnection {
+                                ProgressView().controlSize(.small)
+                            }
+                        }
+                    }
+                    .disabled(!model.canTestSelectedEngineConnection)
+                    .accessibilityIdentifier("ai.testConnection")
+
+                    connectionStatusView
+                } header: {
+                    Text("连接验证")
+                } footer: {
+                    if model.settings.selectedProvider == .appleLocal {
+                        Text("验证当前目标语言（中文 → \(model.settings.target.name)）的设备端离线语言包是否已就绪。")
+                    } else if model.selectedCloudProviderMissingKey {
+                        Text("请先在上方粘贴并保存 \(model.settings.selectedProvider.displayName) API Key，再点击「测试连接」。")
+                    } else {
+                        Text("测试连接会发送一条极短示例文本验证当前引擎与 Key 是否可用，仅消耗极少量服务商额度。")
+                    }
+                }
+
+                Section {
+                    Text("开发者不设任何服务端存储，不会收集或留存你的输入内容与译文。所有 API Key 仅加密保存在本机系统钥匙串（Keychain）中，键盘与主 App 通过系统受保护容器共享。")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("ai.privacySection")
+                    Link(destination: Self.privacyPolicyURL) {
+                        Label("隐私政策", systemImage: "hand.raised")
+                    }
+                    .accessibilityIdentifier("ai.privacyPolicy")
+                    Link(destination: Self.supportURL) {
+                        Label("技术支持", systemImage: "questionmark.circle")
+                    }
+                    .accessibilityIdentifier("ai.supportLink")
+                } header: {
+                    Text("隐私与数据")
+                } footer: {
+                    Text(appVersionText)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.top, 8)
+                }
+            }
+            .navigationTitle("AI 设置")
+            .confirmationDialog("删除 OpenAI API Key？", isPresented: $confirmingOpenAIKeyDeletion, titleVisibility: .visible) {
+                Button("删除本机 OpenAI Key", role: .destructive) {
+                    openAIKey = ""
+                    model.deleteOpenAIKey()
+                }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("只删除本机钥匙串中的 API Key；不会替你撤销 OpenAI 控制台中的密钥。")
+            }
+            .confirmationDialog("删除本机 Gemini Key？", isPresented: $confirmingGeminiKeyDeletion, titleVisibility: .visible) {
+                Button("删除本机 Gemini Key", role: .destructive) {
+                    geminiKey = ""
+                    model.deleteGeminiKey()
+                }
+                Button("取消", role: .cancel) {}
+            }
+            .onDisappear {
+                openAIKey = ""
+                geminiKey = ""
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var connectionStatusView: some View {
+        switch model.activeConnectionTestState {
+        case .idle:
+            EmptyView()
+        case .testing:
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("正在检测 \(model.settings.selectedProvider.displayName) 可用性…")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            .accessibilityIdentifier("ai.connectionStatus")
+        case .succeeded(let message):
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(.primary)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("ai.connectionStatus")
+        case .failed(let message):
+            HStack(alignment: .top, spacing: 8) {
+                Image(systemName: "xmark.octagon.fill")
+                    .foregroundStyle(.red)
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("ai.connectionStatus")
+        }
+    }
+
+    private func guideStep(number: String, text: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text(number)
+                .font(.caption.weight(.bold))
+                .foregroundStyle(.white)
+                .frame(width: 20, height: 20)
+                .background(Color.indigo, in: Circle())
+            Text(text)
+                .font(.footnote)
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder
+    private func cloudModelRows(_ provider: AIProviderID, configured: Bool) -> some View {
         let selected = model.settings.providerConfigurations[provider.rawValue]?.selectedModelID
         let active = APITranslationProvider.resolvedModel(for: provider, selected: selected)
         let options = model.cloudModels[provider] ?? []
@@ -301,25 +735,34 @@ struct SettingsView: View {
             Label("刷新模型列表", systemImage: "arrow.clockwise")
         }
         .disabled(!mayRefresh)
-        if model.refreshingCloudModels.contains(provider) { ProgressView() }
-        else if let error = model.cloudModelErrors[provider] {
+        if model.refreshingCloudModels.contains(provider) {
+            ProgressView()
+        } else if let error = model.cloudModelErrors[provider] {
             Text(error).font(.footnote).foregroundStyle(.red)
         } else if model.cloudModels[provider]?.isEmpty == true {
             Text("当前 Key 的目录中没有兼容的文字模型。").font(.footnote).foregroundStyle(.secondary)
         }
     }
+}
+
+// MARK: - 脱敏诊断日志汇总
+
+private struct DiagnosticsHubView: View {
+    @Environment(AppModel.self) private var model
+    @State private var showingTimingBreakdown = false
 
     @ViewBuilder private func timingRow(_ label: String, _ milliseconds: Double?) -> some View {
         if let milliseconds, milliseconds.isFinite, milliseconds >= 0 {
             LabeledContent(label, value: milliseconds.formatted(.number.precision(.fractionLength(1))) + " ms")
         }
     }
+
     private func timingInterval(_ record: TranslationTimingRecord, _ end: String, after start: String) -> Double? {
         guard let first = record.elapsedMilliseconds[start], let last = record.elapsedMilliseconds[end],
               first.isFinite, last.isFinite, last >= first else { return nil }
         return last - first
     }
-    private func timingStatus(_ record: TranslationTimingRecord) -> String { timingStatus(record.status) }
+
     private func timingStatus(_ status: TranslationTraceStatus) -> String {
         switch status.rawValue {
         case "succeeded": "译文已返回"
@@ -327,6 +770,7 @@ struct SettingsView: View {
         default: "未完成"
         }
     }
+
     @ViewBuilder
     private func candidateTimingRows(_ record: TranslationTimingRecord) -> some View {
         if let candidate = record.candidate {
@@ -353,251 +797,70 @@ struct SettingsView: View {
             }
         }
     }
-    private func chooseTarget(_ language: TranslationLanguage) {
-        do { try model.settings.chooseTarget(language) }
-        catch { model.error = error.localizedDescription }
-    }
+
     var body: some View {
-        @Bindable var model = model
-        NavigationStack {
-            Form {
-                Section("AI 翻译") {
-                    Picker("翻译引擎", selection: $model.settings.selectedProvider) {
-                        Text("Apple 本地翻译").tag(AIProviderID.appleLocal)
-                        Text("Gemini AI").tag(AIProviderID.gemini)
-                        Text("OpenAI").tag(AIProviderID.openAI)
-                    }
-                    .accessibilityIdentifier("settings.aiProvider")
-                    .onChange(of: model.settings.selectedProvider) { _, _ in
-                        geminiKey = ""
-                        openAIKey = ""
-                    }
-                    NavigationLink("本地语言管理") {
-                        if #available(iOS 18.0, *) {
-                            AppleTranslationLanguagesView()
-                        } else {
-                            Text("本地语言管理需要 iOS 18 或更新版本。")
-                                .navigationTitle("本地语言管理")
-                        }
-                    }
-                    .accessibilityIdentifier("settings.localLanguages")
-                    Text("默认使用 Apple 本地翻译，无需配置 API Key 即可体验。如需更自然的聊天语境，可切换为 Gemini AI 或 OpenAI 并填入你自己的 API Key。")
+        Form {
+            Section("API 脱敏诊断详情") {
+                NavigationLink("Gemini API 诊断详情") {
+                    OpenAIDiagnosticDetailsView(provider: .gemini)
+                }
+                .accessibilityIdentifier("diagnostics.gemini")
+                NavigationLink("OpenAI API 诊断详情") {
+                    OpenAIDiagnosticDetailsView(provider: .openAI)
+                }
+                .accessibilityIdentifier("settings.openAIDiagnostics")
+            }
+
+            Section("最近翻译耗时") {
+                if let record = model.timingRecords.last(where: { $0.status == .succeeded && $0.availableMilliseconds != nil }) {
+                    timingRow("点击到完整译文可用", record.availableMilliseconds)
+                    LabeledContent("实际服务", value: record.candidate?.selected?.title ?? record.provider.displayName)
+                    LabeledContent("记录时间", value: record.recordedAt.formatted(date: .abbreviated, time: .standard))
+                } else {
+                    Text("尚无完整译文的耗时记录。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
-                if model.settings.selectedProvider == .gemini {
-                    Section("Gemini AI") {
-                        cloudModelRows(.gemini, configured: model.geminiKeyConfigured)
-                        LabeledContent("API Key", value: model.geminiKeyConfigured ? "已保存" : "未配置")
-                        Link("在 Google AI Studio 创建 Key", destination: URL(string: "https://aistudio.google.com/api-keys")!)
-                        SecureField("输入 Google AI Studio API Key", text: $geminiKey)
-                            .keyboardType(.asciiCapable)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .privacySensitive()
-                            .accessibilityIdentifier("settings.geminiKey")
-                        Button("保存 API Key") {
-                            let key = geminiKey
-                            geminiKey = ""
-                            model.saveGeminiKey(key)
-                        }
-                        .disabled(geminiKey.isEmpty)
-                        .accessibilityIdentifier("settings.saveGeminiKey")
-                        if model.geminiKeyConfigured {
-                            Button("删除本机 Gemini Key", role: .destructive) { confirmingGeminiKeyDeletion = true }
-                        }
-                        if let error = model.geminiKeyError { Text(error).font(.footnote).foregroundStyle(.red) }
-                        Text("Key 保存在本机钥匙串，保存后主 App 与 AI翻译键盘可直接使用。翻译使用你自己的 Google 项目额度。")
-                            .font(.footnote).foregroundStyle(.secondary)
+
+                if let record = model.timingRecords.last {
+                    if record.status != .succeeded {
+                        LabeledContent("最近一次尝试", value: "\(record.provider.displayName) · \(timingStatus(record.status))")
                     }
-                }
-                if model.settings.selectedProvider == .openAI {
-                    Section("OpenAI") {
-                        Text(model.openAIStatus)
-                            .font(.footnote)
-                            .accessibilityIdentifier("settings.openAIStatus")
-                        SecureField("输入 OpenAI API Key", text: $openAIKey)
-                            .textContentType(nil)
-                            .keyboardType(.asciiCapable)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .privacySensitive()
-                            .disabled(model.openAIBusy)
-                            .accessibilityIdentifier("settings.openAIKey")
-                        Button("保存 API Key") {
-                            let key = openAIKey
-                            openAIKey = ""
-                            model.saveOpenAIKey(key)
-                        }
-                        .disabled(model.openAIBusy || openAIKey.isEmpty)
-                        .accessibilityIdentifier("settings.saveOpenAIKey")
-                        cloudModelRows(.openAI, configured: model.openAIKeyConfigured)
-                        Button {
-                            Task { await model.testOpenAIConnection() }
-                        } label: {
-                            HStack {
-                                Text("测试连接")
-                                if model.openAIBusy { ProgressView().controlSize(.small) }
-                            }
-                        }
-                        .disabled(model.openAIBusy || !model.openAIKeyConfigured)
-                        .accessibilityIdentifier("settings.testOpenAIConnection")
-                        Text("测试连接会发送一条示例短句以验证 API Key 可用性，并消耗极少量服务商额度。")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                    Section("OpenAI · 凭据管理") {
-                        Button("删除本机 OpenAI API Key", role: .destructive) {
-                            confirmingOpenAIKeyDeletion = true
-                        }
-                        .disabled(model.openAIBusy || !model.openAIKeyConfigured)
-                        .accessibilityIdentifier("settings.deleteOpenAIKey")
-                        Text("API Key 仅加密保存在本机钥匙串中，不会上传至开发者服务器。请妥善保管个人密钥；删除本机副本后，如需撤销请前往 OpenAI 控制台操作。")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
-                Section("键盘") {
-                    Toggle("个性化候选排序", isOn: Binding(get: { personalizationEnabled }, set: { enabled in
-                        do {
-                            try PinyinSelectionCounts.shared().setEnabled(enabled)
-                            personalizationEnabled = enabled
-                        } catch { model.error = "无法保存候选排序设置。" }
-                    }))
-                    .accessibilityIdentifier("settings.pinyinPersonalization")
-                    .disabled(!personalizationAvailable)
-                    Button("清除学习记录", role: .destructive) { confirmingLearningClear = true }
-                        .disabled(!personalizationAvailable)
-                        .accessibilityIdentifier("settings.clearPinyinLearning")
-                    Text("词频只保存在此设备上。键盘能访问共享容器时，新拼音组合会应用这里的设置。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                Section("键盘界面管理") {
-                    Toggle("显示顶栏粘贴按钮", isOn: $model.settings.showToolbarPasteButton)
-                        .accessibilityIdentifier("settings.showToolbarPasteButton")
-                    Toggle("显示候选栏表情按钮", isOn: $model.settings.showEmojiButton)
-                        .accessibilityIdentifier("settings.showEmojiButton")
-                    Text("关闭后，译键键盘将隐藏对应按钮，保持工具栏与候选栏更简洁。修改会即时同步到键盘。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                Section("最近翻译耗时") {
-                    NavigationLink("OpenAI API 诊断详情") { OpenAIDiagnosticDetailsView() }
-                    NavigationLink("Gemini API 诊断详情") { OpenAIDiagnosticDetailsView(provider: .gemini) }
-                        .accessibilityIdentifier("settings.openAIDiagnostics")
-                    if let record = model.timingRecords.last(where: { $0.status == .succeeded && $0.availableMilliseconds != nil }) {
-                        timingRow("点击到完整译文可用", record.availableMilliseconds)
-                        LabeledContent("实际服务", value: record.candidate?.selected?.title ?? record.provider.displayName)
-                        LabeledContent("记录时间", value: record.recordedAt.formatted(date: .abbreviated, time: .standard))
-                    } else {
-                        Text("尚无完整译文的耗时记录。")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                    if let record = model.timingRecords.last {
+                    DisclosureGroup("分段耗时", isExpanded: $showingTimingBreakdown) {
                         if record.status != .succeeded {
-                            LabeledContent("最近一次尝试", value: "\(record.provider.displayName) · \(timingStatus(record))")
+                            LabeledContent("尝试时间", value: record.recordedAt.formatted(date: .abbreviated, time: .standard))
                         }
-                        DisclosureGroup("分段耗时", isExpanded: $showingTimingBreakdown) {
-                            if record.status != .succeeded {
-                                LabeledContent("尝试时间", value: record.recordedAt.formatted(date: .abbreviated, time: .standard))
-                            }
-                            if let modelID = record.modelID { LabeledContent("实际模型", value: modelID) }
-                            timingRow("点击到可解析译文", record.elapsedMilliseconds["firstText"])
-                            timingRow("请求准备", record.elapsedMilliseconds["requestPrepared"])
-                            if record.appleLocal != nil {
-                                timingRow("语言包检查", timingInterval(record, "appleReadinessCompleted", after: "appleReadinessStarted"))
-                                timingRow("Apple 本地翻译", timingInterval(record, "appleTranslationCompleted", after: "appleTranslationStarted"))
-                                timingRow("校验并发布译文", timingInterval(record, "translationAvailable", after: "appleTranslationCompleted"))
-                            } else {
-                                timingRow(record.provider == .chatGPT ? "授权检查/恢复" : "凭证准备",
-                                          timingInterval(record, "authorizationReady", after: "requestPrepared"))
-                                timingRow("请求准备与校验", timingInterval(record, "networkStarted", after: "authorizationReady"))
-                                timingRow("请求至响应完成", record.responseMilliseconds)
-                                timingRow("解析并发布译文", timingInterval(record, "translationAvailable", after: "responseCompleted"))
-                            }
-                            candidateTimingRows(record)
-                            timingRow("结果视图出现", record.elapsedMilliseconds["previewPresented"])
-                            if let parameters = record.reportedParameters ?? record.requestedParameters {
-                                if let effort = parameters.reasoningEffort { LabeledContent("推理强度", value: effort) }
-                                if let verbosity = parameters.verbosity { LabeledContent("输出详略", value: verbosity) }
-                            }
-                            timingRow("请求开始到可解析译文", record.firstTextMilliseconds)
-                            timingRow("网络建连耗时", record.connectionMilliseconds)
-                            timingRow("键盘写入", record.keyboardWriteMilliseconds)
-                            Text("建连只涵盖连接阶段。系统粘贴入口从交付文本开始计时。")
-                                .font(.footnote).foregroundStyle(.secondary)
+                        if let modelID = record.modelID { LabeledContent("实际模型", value: modelID) }
+                        timingRow("点击到可解析译文", record.elapsedMilliseconds["firstText"])
+                        timingRow("请求准备", record.elapsedMilliseconds["requestPrepared"])
+                        if record.appleLocal != nil {
+                            timingRow("语言包检查", timingInterval(record, "appleReadinessCompleted", after: "appleReadinessStarted"))
+                            timingRow("Apple 本地翻译", timingInterval(record, "appleTranslationCompleted", after: "appleTranslationStarted"))
+                            timingRow("校验并发布译文", timingInterval(record, "translationAvailable", after: "appleTranslationCompleted"))
+                        } else {
+                            timingRow(record.provider == .chatGPT ? "授权检查/恢复" : "凭证准备",
+                                      timingInterval(record, "authorizationReady", after: "requestPrepared"))
+                            timingRow("请求准备与校验", timingInterval(record, "networkStarted", after: "authorizationReady"))
+                            timingRow("请求至响应完成", record.responseMilliseconds)
+                            timingRow("解析并发布译文", timingInterval(record, "translationAvailable", after: "responseCompleted"))
                         }
+                        candidateTimingRows(record)
+                        timingRow("结果视图出现", record.elapsedMilliseconds["previewPresented"])
+                        if let parameters = record.reportedParameters ?? record.requestedParameters {
+                            if let effort = parameters.reasoningEffort { LabeledContent("推理强度", value: effort) }
+                            if let verbosity = parameters.verbosity { LabeledContent("输出详略", value: verbosity) }
+                        }
+                        timingRow("请求开始到可解析译文", record.firstTextMilliseconds)
+                        timingRow("网络建连耗时", record.connectionMilliseconds)
+                        timingRow("键盘写入", record.keyboardWriteMilliseconds)
+                        Text("建连只涵盖连接阶段。系统粘贴入口从交付文本开始计时。")
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
-                }.accessibilityIdentifier("settings.translationTiming")
-                Section("发送语言与方向") {
-                    LabeledContent("原文语言", value: TranslationLanguage.chinese.name)
-                        .accessibilityIdentifier("settings.sourceLanguage")
-                    Picker("译文语言", selection: Binding(get: { model.settings.target }, set: { chooseTarget($0) })) {
-                        ForEach(languageOptions) { Text($0.name).tag($0) }
-                    }.accessibilityIdentifier("settings.targetLanguage")
-                    Picker("语气", selection: $model.settings.tone) {
-                        ForEach(TranslationTone.allCases, id: \.self) { Text($0.title).tag($0) }
-                    }.accessibilityIdentifier("settings.tone")
-                }
-                Section("接收语言与方向") {
-                    LabeledContent("原文语言", value: TranslationLanguage.automatic.name)
-                        .accessibilityIdentifier("settings.receiveSourceLanguage")
-                    LabeledContent("译文语言", value: TranslationLanguage.chinese.name)
-                        .accessibilityIdentifier("settings.receiveTargetLanguage")
-                    Picker("语气", selection: $model.settings.receiveTone) {
-                        ForEach(TranslationTone.allCases, id: \.self) { Text($0.title).tag($0) }
-                    }.accessibilityIdentifier("settings.receiveTone")
-                }
-                Section("键盘启用与接收翻译") {
-                    Button("打开 App 设置") { openURL(URL(string: UIApplication.openSettingsURLString)!) }
-                    Text("设置 → 通用 → 键盘 → 键盘 → 添加新键盘 → AI翻译键盘。允许完全访问后可共享请求与结果。原有键盘保留，使用地球键切换。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                Section("隐私与数据") {
-                    Text("使用远程第三方 AI 引擎（Gemini / OpenAI）时，你提交的文本将直接发送至所选第三方 AI 服务商处理，本应用不在开发者服务器留存记录。如需停用远程 AI，可随时切换回 Apple 本地翻译或删除本机 API Key。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                    Text("拼音输入和候选学习记录保存在设备本地，不需要向翻译模型发送拼音。使用 Apple 本地翻译时，文本在设备本地处理。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                    Text("键盘仅在你主动点击接收翻译或粘贴时尝试读取剪贴板；iOS 可能要求授权。不会后台持续监听剪贴板，也不会保存接收翻译历史。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-            }.navigationTitle("设置中心").onChange(of: model.settings) { _, _ in model.saveSettings() }
-            .onAppear {
-                model.refreshTimingRecords()
-                let snapshot = try? PinyinSelectionCounts.shared().load()
-                personalizationAvailable = snapshot?.version == 1
-                personalizationEnabled = snapshot?.enabled ?? true
-            }
-            .task {
-                while !Task.isCancelled {
-                    model.refreshTimingRecords()
-                    do { try await Task.sleep(for: .seconds(2)) }
-                    catch { return }
                 }
             }
-            .confirmationDialog("清除候选学习记录？", isPresented: $confirmingLearningClear, titleVisibility: .visible) {
-                Button("清除学习记录", role: .destructive) {
-                    do { try PinyinSelectionCounts.shared().clear() }
-                    catch { model.error = "无法清除候选学习记录。" }
-                }
-                Button("取消", role: .cancel) {}
-            } message: {
-                Text("候选将恢复基础词库排序。草稿和表情记录会保留。")
-            }
-            .confirmationDialog("删除 OpenAI API Key？", isPresented: $confirmingOpenAIKeyDeletion, titleVisibility: .visible) {
-                Button("删除本机 OpenAI Key", role: .destructive) {
-                    openAIKey = ""
-                    model.deleteOpenAIKey()
-                }
-                Button("取消", role: .cancel) {}
-            } message: {
-                Text("只删除本机钥匙串中的 API Key；不会替你撤销 OpenAI 控制台中的密钥。")
-            }
-            .confirmationDialog("删除本机 Gemini Key？", isPresented: $confirmingGeminiKeyDeletion, titleVisibility: .visible) {
-                Button("删除本机 Gemini Key", role: .destructive) {
-                    geminiKey = ""
-                    model.deleteGeminiKey()
-                }
-                Button("取消", role: .cancel) {}
-            }
-                .onDisappear { openAIKey = ""; geminiKey = "" }
+            .accessibilityIdentifier("settings.translationTiming")
         }
+        .navigationTitle("脱敏诊断日志")
+        .onAppear { model.refreshTimingRecords() }
     }
 }
 

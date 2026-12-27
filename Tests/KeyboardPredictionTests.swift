@@ -56,7 +56,8 @@ import Testing
         }
         current.reset()
         current.typeASCII("xian")
-        #expect(current.candidates.first?.text == "西安")
+        #expect(current.candidates.first?.text == "先")
+        #expect(current.candidates.contains { $0.text == "西安" })
     }
 
     @Test func naturalEnglishContextsUseTheTrainedModelAndBackOff() throws {

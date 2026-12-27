@@ -21,6 +21,35 @@ struct AppStoreReadinessTests {
         #expect(fresh.allowsSelectedProviderOnKeyboard)
         #expect(fresh.showToolbarPasteButton)
         #expect(fresh.showEmojiButton)
+        #expect(fresh.inputLayout == .qwerty26)
+    }
+
+    @Test func inputLayoutDefaultsToQwerty26AndRoundTrips() throws {
+        let legacy = Data(#"{"target":{"code":"vi","name":"越南语"}}"#.utf8)
+        let decoded = try JSONDecoder().decode(TranslationSettings.self, from: legacy)
+        #expect(decoded.inputLayout == .qwerty26)
+        #expect(decoded.inputLayout.title == "全拼 26 键")
+        let encoded = try JSONEncoder().encode(decoded)
+        let roundTripped = try JSONDecoder().decode(TranslationSettings.self, from: encoded)
+        #expect(roundTripped.inputLayout == .qwerty26)
+    }
+
+    @Test func shortPhraseTranslationCacheClearRemovesEntriesAndAllowsReuse() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("transkey-phrase-clear-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let cache = try ShortPhraseTranslationCache(fileURL: dir.appendingPathComponent("short-phrase-cache.json"))
+        let key = ShortPhraseCacheKey(provider: "gemini", modelID: "gemini-3.5-flash-lite", sourceCode: "zh-Hans", targetCode: "th", tone: "natural", sourceText: "你好")
+        cache.insert(key: key, translatedText: "สวัสดี")
+        #expect(cache.entryCount() == 1)
+        #expect(cache.lookup(key: key) == "สวัสดี")
+
+        try cache.clear()
+        #expect(cache.entryCount() == 0)
+        #expect(cache.lookup(key: key) == nil)
+
+        cache.insert(key: key, translatedText: "สวัสดีครับ")
+        #expect(cache.entryCount() == 1)
+        #expect(cache.lookup(key: key) == "สวัสดีครับ")
     }
 
     @Test func legacySettingsJSONDefaultsToolbarButtonsToVisibleAndRoundTripsToggles() throws {
@@ -247,6 +276,105 @@ import UIKit
         #expect(app.effectiveTranslationEngine.effectiveProvider == .openAI)
         #expect(!app.selectedCloudProviderMissingKey)
         #expect(try store.settings().providerConfigurations[AIProviderID.openAI.rawValue]?.allowKeyboard == true)
+    }
+
+    @Test func keyboardExtensionEnabledDetectionChecksAppleKeyboards() throws {
+        let suiteName = "transkey.kb.detect." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        #expect(!AppModel.detectKeyboardExtensionEnabled(bundleID: "com.sanj.transkey.keyboard", defaults: defaults))
+        defaults.set(["en_US@hw=Automatic;sw=QWERTY"], forKey: "AppleKeyboards")
+        #expect(!AppModel.detectKeyboardExtensionEnabled(bundleID: "com.sanj.transkey.keyboard", defaults: defaults))
+        defaults.set(["en_US@hw=Automatic;sw=QWERTY", "com.sanj.transkey.keyboard"], forKey: "AppleKeyboards")
+        #expect(AppModel.detectKeyboardExtensionEnabled(bundleID: "com.sanj.transkey.keyboard", defaults: defaults))
+    }
+
+    @Test func appModelConnectionTestCoversAllThreeEnginesAndResetsOnKeyChange() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("app-conn-test-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try SharedStore(directory: dir.appendingPathComponent("shared"), migratesRetiredProvider: true)
+        let cache = try ShortPhraseTranslationCache(fileURL: dir.appendingPathComponent("cache/short-phrase-cache.json"))
+        let sampleKey = ShortPhraseCacheKey(provider: "gemini", modelID: "gemini-3.5-flash-lite", sourceCode: "zh-Hans", targetCode: "en", tone: "natural", sourceText: "谢谢")
+        cache.insert(key: sampleKey, translatedText: "Thanks")
+
+        @MainActor final class ProbeState {
+            var keyboardEnabled = false
+            var shouldFailNext = false
+            var testedProviders: [AIProviderID] = []
+        }
+        let credentials = InMemoryCredentials()
+        let probe = ProbeState()
+
+        let app = AppModel(
+            store: store,
+            saveCredential: credentials.save,
+            removeCredential: credentials.remove,
+            hasCredential: credentials.has,
+            phraseCache: cache,
+            keyboardEnabledCheck: { probe.keyboardEnabled },
+            connectionTester: { provider, _ in
+                probe.testedProviders.append(provider)
+                if probe.shouldFailNext {
+                    throw APIProviderFailure.invalidCredential
+                }
+                return "OK:\(provider.rawValue)"
+            }
+        )
+
+        // Keyboard status & phrase cache count reflect injected state and refresh
+        #expect(!app.isKeyboardExtensionEnabled)
+        #expect(app.phraseCacheEntryCount == 1)
+        probe.keyboardEnabled = true
+        app.refresh()
+        #expect(app.isKeyboardExtensionEnabled)
+        #expect(app.clearPhraseCache())
+        #expect(app.phraseCacheEntryCount == 0)
+
+        // 1. Apple local engine is always testable without API Key
+        app.settings.selectedProvider = .appleLocal
+        app.saveSettings()
+        #expect(app.canTestSelectedEngineConnection)
+        #expect(await app.testSelectedEngineConnection())
+        #expect(app.activeConnectionTestState == .succeeded("OK:appleLocal"))
+
+        // 2. Gemini without key cannot test and reports clear missing-key failure
+        app.settings.selectedProvider = .gemini
+        app.saveSettings()
+        #expect(!app.canTestSelectedEngineConnection)
+        #expect(!(await app.testSelectedEngineConnection()))
+        if case .failed(let msg) = app.activeConnectionTestState {
+            #expect(msg.contains("Gemini"))
+        } else {
+            Issue.record("Expected failed state when Gemini key is missing")
+        }
+
+        // Saving Gemini key resets previous failure state and enables connection test
+        #expect(app.saveGeminiKey("AIzaSyValidTestKey98765"))
+        #expect(app.activeConnectionTestState == .idle)
+        #expect(app.canTestSelectedEngineConnection)
+        #expect(await app.testSelectedEngineConnection())
+        #expect(app.activeConnectionTestState == .succeeded("OK:gemini"))
+
+        // Deleting Gemini key resets stale success state
+        app.deleteGeminiKey()
+        #expect(app.activeConnectionTestState == .idle)
+
+        // 3. OpenAI connection test handles both failure and success cleanly
+        app.settings.selectedProvider = .openAI
+        app.saveSettings()
+        #expect(app.saveOpenAIKey("sk-openai-test-999999"))
+        probe.shouldFailNext = true
+        #expect(!(await app.testSelectedEngineConnection()))
+        if case .failed(let msg) = app.activeConnectionTestState {
+            #expect(msg.contains("凭证无效"))
+        } else {
+            Issue.record("Expected failed state on invalid OpenAI credential")
+        }
+        probe.shouldFailNext = false
+        #expect(await app.testSelectedEngineConnection())
+        #expect(app.activeConnectionTestState == .succeeded("OK:openAI"))
+        #expect(probe.testedProviders == [.appleLocal, .gemini, .openAI, .openAI])
     }
 }
 

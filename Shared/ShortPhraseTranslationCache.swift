@@ -105,6 +105,14 @@ public struct ShortPhraseTranslationCache: Sendable {
         (try? locked { readDocument().entries.count }) ?? 0
     }
 
+    public func clear() throws {
+        try locked {
+            if FileManager.default.fileExists(atPath: fileURL.path) {
+                try FileManager.default.removeItem(at: fileURL)
+            }
+        }
+    }
+
     private func locked<T>(_ action: () throws -> T) throws -> T {
         let fd = open(lockURL.path, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR)
         guard fd >= 0 else { throw TranslationFailure.noSharedContainer }

@@ -11,7 +11,7 @@ import Testing
 @MainActor struct RecentReplyCoordinatorTests {
     @MainActor private final class Fixture {
         var settings = TranslationSettings()
-        var now = Date(timeIntervalSince1970: 40_000)
+        var now = Date()
         var access = true
         init() {
             settings.keyboardDirectTranslation = true
@@ -202,10 +202,10 @@ import Testing
         #expect(model.sourceText == original && model.canTranslate && gate.requests.isEmpty)
         model.translate(); model.translate(); await settle { gate.requests.count == 1 }
         let request = try #require(gate.requests.first)
-        #expect(request.source == original && request.settings.source == .automatic && request.settings.target == .english)
+        #expect(request.source == original && request.settings.source == .automatic && request.settings.target == .chinese)
         #expect(request.sourceIsOCR == false)
-        try gate.reply("  Hello\nLINE 9:30 🙂  "); await settle { !model.working }
-        #expect(model.sourceText == original && model.translatedText.contains("Hello") && !model.canTranslate)
+        try gate.reply("  你好\nLINE 9:30 🙂  "); await settle { !model.working }
+        #expect(model.sourceText == original && model.translatedText.contains("你好") && !model.canTranslate)
         model.translate(); await Task.yield(); #expect(gate.requests.count == 1)
     }
     @Test func explicitRetranslateRunsOneFreshRequestAndDoubleTapDoesNotDuplicate() async throws {
@@ -219,13 +219,13 @@ import Testing
         let f = Fixture(), gate = Gate(); let model = try prepared(f, gate)
         model.translate(); await settle { gate.requests.count == 1 }; try gate.reply(); await settle { !model.working }
         let sendTarget = f.settings.target
-        f.settings.receiveTarget = .japanese; model.applyReceiveSettings(f.settings)
-        #expect(model.targetLanguageName == "日语" && model.sourceText == "สวัสดี" && model.translatedText.isEmpty)
+        f.settings.receiveTone = .formal; model.applyReceiveSettings(f.settings)
+        #expect(model.targetLanguageName == "中文" && model.sourceText == "สวัสดี" && model.translatedText.isEmpty)
         #expect(gate.requests.count == 1 && f.settings.target == sendTarget)
         model.translate(); await settle { gate.requests.count == 2 }
-        #expect(gate.requests[1].settings.source == .automatic && gate.requests[1].settings.target == .japanese)
-        try gate.reply("こんにちは"); await settle { !model.working }
-        #expect(model.translatedText == "こんにちは")
+        #expect(gate.requests[1].settings.source == .automatic && gate.requests[1].settings.target == .chinese && gate.requests[1].settings.tone == .formal)
+        try gate.reply("您好"); await settle { !model.working }
+        #expect(model.translatedText == "您好")
     }
     @Test func clearAndRePasteInvalidateLateResultsEvenWhenCredentialShapedOriginalIsIdentical() async throws {
         for clear in [false, true] {
@@ -283,10 +283,10 @@ import Testing
         #expect(model.sourceText.isEmpty && model.translatedText.isEmpty && model.notice.contains("过期"))
     }
     @Test func targetChangePermissionRevocationAndModeExitFencePendingModelResponse() async throws {
-        for event in ["target", "access", "mode"] {
+        for event in ["tone", "access", "mode"] {
             let f = Fixture(), gate = Gate(); let model = try prepared(f, gate)
             model.translate(); await settle { gate.requests.count == 1 }
-            switch event { case "target": f.settings.receiveTarget = .english; case "access": f.access = false; default: model.deactivate() }
+            switch event { case "tone": f.settings.receiveTone = .formal; case "access": f.access = false; default: model.deactivate() }
             try gate.reply(); for _ in 0..<20 { await Task.yield() }
             #expect(model.translatedText.isEmpty && model.sourceText == "สวัสดี")
         }
@@ -303,9 +303,11 @@ import Testing
     }
     @Test func wrongIDAndForeignEchoDoNotBecomeSuccessfulChinese() async throws {
         for wrongID in [false, true] {
-            let f = Fixture(), gate = Gate(); let model = try prepared(f, gate)
+            let f = Fixture(), gate = Gate()
+            f.settings.selectedProvider = .gemini
+            let model = try prepared(f, gate)
             model.translate(); await settle { gate.requests.count == 1 }
-            try gate.reply(wrongID ? "你好" : "สวัสดี", id: wrongID ? UUID() : nil); await settle { !model.working }
+            try gate.reply(wrongID ? "你好" : "源语言：泰语\n译文：   ", id: wrongID ? UUID() : nil); await settle { !model.working }
             #expect(model.translatedText.isEmpty && model.sourceText == "สวัสดี")
         }
     }
@@ -322,7 +324,7 @@ import Testing
             #expect(gate.requests.first?.source == source)
             #expect(model.sourceText == source)
 
-            try gate.reply("OFFLINE_TRANSLATION_RESULT")
+            try gate.reply("已翻译：" + source)
             await settle { !model.working }
             #expect(model.sourceText == source)
         }

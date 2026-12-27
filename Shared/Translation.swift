@@ -57,6 +57,22 @@ public struct TranslationLanguage: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
+public enum KeyboardInputLayout: String, Codable, CaseIterable, Sendable, Identifiable {
+    case qwerty26
+
+    public var id: String { rawValue }
+    public var title: String {
+        switch self {
+        case .qwerty26: "全拼 26 键"
+        }
+    }
+    public var detail: String {
+        switch self {
+        case .qwerty26: "标准全键盘拼音与英文输入"
+        }
+    }
+}
+
 public enum TranslationTone: String, Codable, CaseIterable, Sendable {
     case natural, formal, polite
     public var title: String {
@@ -102,6 +118,7 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
     public var pasteOnEnteringReceiveMode = false
     public var showToolbarPasteButton = true
     public var showEmojiButton = true
+    public var inputLayout: KeyboardInputLayout = .qwerty26
     public var recentTargetCodes: [String] = [TranslationLanguage.thai.code]
     public var favoriteTargetCodes: [String] = [TranslationLanguage.thai.code, TranslationLanguage.english.code, TranslationLanguage.japanese.code]
     public init() {}
@@ -110,7 +127,7 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
         case savedProvider = "selectedProvider"
         case appleLocalSelected
         case providerConfigurations, fastMode, receiveSource, receiveTarget, receiveTone, pasteOnEnteringReceiveMode
-        case showToolbarPasteButton, showEmojiButton
+        case showToolbarPasteButton, showEmojiButton, inputLayout
     }
     private enum RetiredProviderKeys: String, CodingKey {
         case groqSelection, hydrogenSelected
@@ -153,6 +170,7 @@ public struct TranslationSettings: Codable, Equatable, Sendable {
         pasteOnEnteringReceiveMode = try values.decodeIfPresent(Bool.self, forKey: .pasteOnEnteringReceiveMode) ?? false
         showToolbarPasteButton = try values.decodeIfPresent(Bool.self, forKey: .showToolbarPasteButton) ?? true
         showEmojiButton = try values.decodeIfPresent(Bool.self, forKey: .showEmojiButton) ?? true
+        inputLayout = try values.decodeIfPresent(KeyboardInputLayout.self, forKey: .inputLayout) ?? .qwerty26
         recentTargetCodes = try values.decodeIfPresent([String].self, forKey: .recentTargetCodes) ?? [target.code]
         favoriteTargetCodes = try values.decodeIfPresent([String].self, forKey: .favoriteTargetCodes)
             ?? [TranslationLanguage.thai.code, TranslationLanguage.english.code, TranslationLanguage.japanese.code]
