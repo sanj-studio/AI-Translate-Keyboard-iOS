@@ -13,11 +13,13 @@ import Testing
         var settings = TranslationSettings()
         var now = Date()
         var access = true
+        var hasCredential: ((AIProviderID) -> Bool)?
         init() {
             settings.keyboardDirectTranslation = true
         }
         func receiver(_ gate: Gate) -> RecentReplyCoordinator {
             .init(settings: { self.settings }, fullAccess: { self.access }, now: { self.now },
+                  hasCredential: hasCredential,
                   translate: { try await gate.wait($0) })
         }
     }
@@ -333,7 +335,9 @@ import Testing
         let f = Fixture(), gate = Gate()
         f.now = Date()
         f.settings.selectedProvider = .gemini
+        f.hasCredential = { $0 == .gemini }
         let model = try prepared(f, gate, text: "สวัสดีครับ")
+        #expect(model.showsGeminiRefine)
         #expect(model.canRefineWithGemini)
         model.translate()
         await settle { gate.requests.count == 1 }
@@ -345,11 +349,98 @@ import Testing
         model.refineWithGemini()
         await settle { gate.requests.count == 2 }
         #expect(model.refining)
+        #expect(model.showsGeminiRefine)
+        #expect(!model.canRefineWithGemini)
         #expect(gate.requests[1].modelOverride == RecentReplyCoordinator.refineModelID)
         #expect(gate.requests[1].settings.providerConfiguration.modelID == "gemini-3.5-flash-lite")
         try gate.reply("您好（精译）")
         await settle { !model.working }
         #expect(!model.refining)
+        #expect(model.canRefineWithGemini)
         #expect(model.translatedText == "您好（精译）")
+    }
+
+    @Test func refineWithGeminiIsDisabledWhenGeminiKeyIsMissingEvenIfSelected() async throws {
+        let f = Fixture(), gate = Gate()
+        f.now = Date()
+        f.settings.selectedProvider = .gemini
+        var availableKeys: Set<AIProviderID> = []
+        f.hasCredential = { availableKeys.contains($0) }
+
+        let model = try prepared(f, gate, text: "สวัสดีครับ")
+        #expect(model.canRetranslate)
+        #expect(model.effectiveEngine.isLocal)
+        #expect(model.effectiveEngine.fellBackToLocal)
+        #expect(!model.showsGeminiRefine)
+        #expect(!model.canRefineWithGemini)
+
+        // Translate succeeds via fallback path, but refine must remain blocked without a Gemini key.
+        model.translate()
+        await settle { gate.requests.count == 1 }
+        try gate.reply("你好（本地初译）")
+        await settle { !model.working }
+        #expect(model.translatedText == "你好（本地初译）")
+
+        model.refineWithGemini()
+        await Task.yield()
+        #expect(gate.requests.count == 1)
+        #expect(!model.refining)
+        #expect(model.translatedText == "你好（本地初译）")
+
+        // Having only an OpenAI key must still keep Gemini refine disabled.
+        availableKeys = [.openAI]
+        model.reload()
+        #expect(model.effectiveEngine.isLocal)
+        #expect(!model.showsGeminiRefine)
+        #expect(!model.canRefineWithGemini)
+
+        // Adding a Gemini key enables refine; revoking it later blocks refine without losing current translation.
+        availableKeys = [.gemini]
+        model.reload()
+        #expect(!model.effectiveEngine.isLocal)
+        #expect(model.effectiveEngine.effectiveProvider == .gemini)
+        #expect(model.showsGeminiRefine)
+        #expect(model.canRefineWithGemini)
+
+        availableKeys = []
+        model.refineWithGemini()
+        await Task.yield()
+        #expect(gate.requests.count == 1)
+        #expect(!model.refining)
+        #expect(!model.showsGeminiRefine)
+        #expect(!model.canRefineWithGemini)
+        #expect(model.translatedText == "你好（本地初译）")
+    }
+
+    @Test func refineWithGeminiIsDisabledForAppleLocalAndOpenAI() throws {
+        for provider in [AIProviderID.appleLocal, .openAI] {
+            let f = Fixture(), gate = Gate()
+            f.now = Date()
+            f.settings.selectedProvider = provider
+            // Even if both Gemini and OpenAI keys exist, non-Gemini providers must not expose Gemini refine.
+            f.hasCredential = { $0 == .gemini || $0 == .openAI }
+            let model = try prepared(f, gate, text: "Good morning")
+            #expect(model.canRetranslate)
+            #expect(!model.showsGeminiRefine)
+            #expect(!model.canRefineWithGemini)
+            model.refineWithGemini()
+            #expect(!model.refining)
+            #expect(gate.requests.isEmpty)
+        }
+    }
+
+    @Test func refineWithGeminiRequiresConfirmedSourceEvenWhenGeminiKeyIsConfigured() throws {
+        let f = Fixture(), gate = Gate()
+        f.now = Date()
+        f.settings.selectedProvider = .gemini
+        f.hasCredential = { $0 == .gemini }
+        let model = f.receiver(gate)
+        model.activate()
+        #expect(model.effectiveEngine.effectiveProvider == .gemini)
+        #expect(model.showsGeminiRefine)
+        #expect(!model.canRetranslate)
+        #expect(!model.canRefineWithGemini)
+        model.refineWithGemini()
+        #expect(!model.refining && gate.requests.isEmpty)
     }
 }

@@ -88,8 +88,13 @@ public enum RecentPasteFailure: Sendable {
     var canRetranslate: Bool {
         active && sourceState == .confirmed && fullAccess() && current && !working && !pasting && !tooLong && !sourceText.isEmpty
     }
+    var showsGeminiRefine: Bool {
+        direction.selectedProvider == .gemini &&
+        effectiveEngine.effectiveProvider == .gemini &&
+        !effectiveEngine.isLocal
+    }
     var canRefineWithGemini: Bool {
-        canRetranslate && direction.selectedProvider == .gemini
+        canRetranslate && showsGeminiRefine
     }
     func activate() { active = true; reload() }
     func exportPayload() -> KeyboardRecentPayload? {
@@ -263,6 +268,10 @@ public enum RecentPasteFailure: Sendable {
                 throw TranslationFailure.unavailable("请在主 App 允许所选翻译引擎在键盘使用。原文保留。")
             }
             refreshEffectiveEngine()
+            if modelOverride == Self.refineModelID && !showsGeminiRefine {
+                refining = false
+                return
+            }
             let request = try TranslationRequest(source: sourceText, settings: direction, now: now(), sourceIsOCR: false, modelOverride: modelOverride)
             let id = UUID(), sourceRevision = revision
             run = id; working = true; refining = modelOverride != nil; requestID = request.id; translatedText = ""

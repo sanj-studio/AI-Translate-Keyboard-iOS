@@ -445,7 +445,9 @@ enum KeyboardReturnAction: Equatable {
         clearSentTranslationForSpeech()
         semanticEmojiOffer = nil
         cancelBackspacePress()
+        let wasActive = quickReceive.active
         syncQuickReceiveScope(try? currentPoint())
+        if wasActive && quickReceive.active { quickReceive.reload() }
         let changeCount = pasteboardChangeCount()
         try? local?.saveToolbarPreference(.init(receiveSelected: true,
                                                  pasteboardChangeCount: changeCount))

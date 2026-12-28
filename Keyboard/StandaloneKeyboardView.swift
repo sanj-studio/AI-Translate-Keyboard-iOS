@@ -418,24 +418,27 @@ struct StandaloneKeyboardPanel: View {
                     Text("离线模拟").font(.caption2).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 4)
-                Button {
-                    model.quickReceive.refineWithGemini()
-                } label: {
-                    HStack(spacing: 4) {
-                        if model.quickReceive.refining {
-                            ProgressView().controlSize(.mini)
+                if model.quickReceive.showsGeminiRefine || model.quickReceive.refining {
+                    Button {
+                        model.quickReceive.refineWithGemini()
+                    } label: {
+                        HStack(spacing: 4) {
+                            if model.quickReceive.refining {
+                                ProgressView().controlSize(.mini)
+                            }
+                            Text(model.quickReceive.refining ? "精译中" : "精译")
+                                .font(.system(size: 13, weight: .medium))
                         }
-                        Text(model.quickReceive.refining ? "精译中" : "精译")
-                            .font(.system(size: 13, weight: .medium))
+                        .padding(.horizontal, 10)
+                        .frame(height: 30)
+                        .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
                     }
-                    .padding(.horizontal, 10)
-                    .frame(height: 30)
-                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+                    .buttonStyle(.plain)
+                    .foregroundStyle(model.quickReceive.canRefineWithGemini && !model.quickReceive.refining ? Color.accentColor : Color.secondary)
+                    .disabled(!model.quickReceive.canRefineWithGemini || model.quickReceive.refining)
+                    .accessibilityIdentifier("quickReceive.refine")
+                    .captureKeyboardTestFrame("quickReceive.refine")
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(model.quickReceive.canRefineWithGemini && !model.quickReceive.refining ? Color.accentColor : Color.secondary)
-                .disabled(!model.quickReceive.canRefineWithGemini || model.quickReceive.refining)
-                .accessibilityIdentifier("quickReceive.refine")
                 UserInitiatedPasteControl(model: model.quickReceive, receivePanel: true,
                                           onDelivery: model.receiveFromToolbar)
                     .disabled(!model.quickReceive.active)

@@ -147,11 +147,19 @@ struct AppStoreReadinessTests {
         #expect(receiver.effectiveEngine.isLocal)
         #expect(receiver.effectiveEngine.fellBackToLocal)
         #expect(receiver.effectiveEngine.keyboardReceiveFooterText.contains("Apple"))
+        #expect(!receiver.showsGeminiRefine)
+        #expect(!receiver.canRefineWithGemini)
 
         let token = try #require(receiver.beginPaste())
         receiver.acceptPaste(text: "Hello", token: token)
+        #expect(!receiver.canRefineWithGemini)
         receiver.translate()
-        for _ in 0..<1_000 where spy.sentRequests.count < 1 { await Task.yield() }
+        for _ in 0..<1_000 where spy.sentRequests.count < 1 || receiver.translatedText.isEmpty { await Task.yield() }
+        #expect(spy.sentRequests.count == 1)
+
+        // Without a Gemini key, refineWithGemini must not submit a fallback request.
+        receiver.refineWithGemini()
+        await Task.yield()
         #expect(spy.sentRequests.count == 1)
 
         // Once key becomes available, effective engine switches to Gemini and translates directly.
@@ -159,6 +167,8 @@ struct AppStoreReadinessTests {
         receiver.reload()
         #expect(receiver.effectiveEngine.effectiveProvider == .gemini)
         #expect(receiver.effectiveEngine.keyboardReceiveFooterText.contains("Gemini"))
+        #expect(receiver.showsGeminiRefine)
+        #expect(receiver.canRefineWithGemini)
         let token2 = try #require(receiver.beginPaste())
         receiver.acceptPaste(text: "World", token: token2)
         receiver.translate()
@@ -749,6 +759,95 @@ import SwiftUI
         #expect(hideBoth["quickReceive.open"] != nil)
         let expandHideBoth = try #require(hideBoth["draft.expandCandidates"])
         #expect(abs(expandHideBoth.maxX - expandFrame.maxX) < 1.0)
+    }
+
+    @Test func quickReceiveRefineButtonHidesUnlessGeminiIsActiveWithKey() async throws {
+        let dictionary = try #require(Bundle.main.url(forResource: "dict_pinyin", withExtension: "dat"))
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("kb-quick-receive-refine-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let localStore = try KeyboardDraftStore(directory: dir.appendingPathComponent("drafts"))
+
+        var receiveSettings = TranslationSettings()
+        receiveSettings.keyboardDirectTranslation = true
+        receiveSettings.selectedProvider = .appleLocal
+        var configuredKeys: Set<AIProviderID> = []
+
+        let quickReceive = RecentReplyCoordinator(
+            settings: { receiveSettings },
+            fullAccess: { true },
+            hasCredential: { configuredKeys.contains($0) },
+            translate: { request in
+                try TranslationResult(requestID: request.id, text: "你好", provider: "TEST_FIXTURE")
+            }
+        )
+        let hostProxy = HostProxy()
+        let model = StandaloneKeyboardCoordinator(
+            proxy: { hostProxy },
+            fullAccess: { true },
+            localStore: localStore,
+            dictionaryURL: dictionary,
+            quickReceiveCoordinator: quickReceive
+        )
+        model.activate()
+        model.enterHostEditing()
+        model.openQuickReceive()
+
+        final class FrameProbe { var frames: [String: CGRect] = [:] }
+        let probe = FrameProbe()
+        let size = CGSize(width: 390, height: 308)
+        let panel = StandaloneKeyboardPanel(model: model)
+            .frame(width: size.width, height: size.height)
+            .coordinateSpace(name: KeyboardTestKeyFrames.coordinateSpace)
+            .onPreferenceChange(KeyboardTestKeyFrames.self) { frames in
+                Task { @MainActor in probe.frames = frames }
+            }
+            .environment(\.colorScheme, .light)
+        let canvas = try await makeHostingCanvas(panel.ignoresSafeArea(), size: size)
+        defer { canvas.close() }
+
+        func waitForFrames(_ predicate: @escaping ([String: CGRect]) -> Bool) async throws -> [String: CGRect] {
+            for _ in 0..<40 {
+                canvas.canvas.setNeedsLayout()
+                canvas.canvas.layoutIfNeeded()
+                canvas.hostView.layoutIfNeeded()
+                if predicate(probe.frames) { return probe.frames }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            return probe.frames
+        }
+
+        // 1. Apple Local: refine button must be hidden.
+        let appleFrames = try await waitForFrames { $0["quickReceive.open"] != nil && $0["quickReceive.refine"] == nil }
+        #expect(appleFrames["quickReceive.refine"] == nil)
+
+        // 2. OpenAI (even with OpenAI + Gemini keys): refine button must stay hidden.
+        receiveSettings.selectedProvider = .openAI
+        configuredKeys = [.openAI, .gemini]
+        quickReceive.reload()
+        let openAIFrames = try await waitForFrames { $0["quickReceive.refine"] == nil }
+        #expect(openAIFrames["quickReceive.refine"] == nil)
+
+        // 3. Gemini selected WITHOUT Gemini key: refine button must stay hidden.
+        receiveSettings.selectedProvider = .gemini
+        configuredKeys = []
+        quickReceive.reload()
+        let geminiNoKeyFrames = try await waitForFrames { $0["quickReceive.refine"] == nil }
+        #expect(geminiNoKeyFrames["quickReceive.refine"] == nil)
+        #expect(!quickReceive.showsGeminiRefine)
+
+        // 4. Gemini selected WITH Gemini key: refine button appears.
+        configuredKeys = [.gemini]
+        quickReceive.reload()
+        let geminiWithKeyFrames = try await waitForFrames { $0["quickReceive.refine"] != nil }
+        let refineFrame = try #require(geminiWithKeyFrames["quickReceive.refine"])
+        #expect(refineFrame.width > 0 && refineFrame.height > 0)
+        #expect(quickReceive.showsGeminiRefine)
+
+        // 5. Removing Gemini key hides the refine button again.
+        configuredKeys = []
+        quickReceive.reload()
+        let geminiKeyRemovedFrames = try await waitForFrames { $0["quickReceive.refine"] == nil }
+        #expect(geminiKeyRemovedFrames["quickReceive.refine"] == nil)
     }
 
     private struct Canvas { let canvas: UIView; let hostView: UIView; let close: () -> Void }
