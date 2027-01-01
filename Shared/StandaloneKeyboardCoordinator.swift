@@ -98,6 +98,9 @@ enum KeyboardReturnAction: Equatable {
     /// Persisted only as an exact document capability. This is established by
     /// observing our mark, never by an attempted write or surrounding text.
     @ObservationIgnored private var nativeMarkPresentationDocumentID: UUID?
+    /// In-memory circuit breaker for hosts observed to commit/duplicate
+    /// `setMarkedText` instead of replacing the active marked range.
+    @ObservationIgnored private var nativeMarkDisabledDocumentIDs: Set<UUID> = []
     private var hostMarkPresented = false
     var hostComposition = ""
     var hostPendingInput: SavedHostInput?
@@ -1888,6 +1891,14 @@ enum KeyboardReturnAction: Equatable {
             guard let p = proxy(),
                   mark.replaceForBackspace(with: shortenedMark, using: UIKitHostDocument(p),
                                            setMarkedText: p.setMarkedText, unmarkText: p.unmarkText) else {
+                if let p = proxy(), let documentID = mark.base.snapshot.documentID {
+                    let afterFailedBackspace = UIKitHostDocument(p).point
+                    if mark.detectsCorruptedMarkWrite(at: afterFailedBackspace) ||
+                       mark.isPresented(at: afterFailedBackspace) {
+                        applying = false
+                        disableNativeMark(for: documentID, using: p, clearCurrentMark: true, preserveComposition: true)
+                    }
+                }
                 if let previousEngine { try? engine?.restore(previousEngine) }
                 notice = "宿主未确认退格。可用系统键盘删除末尾拼音。"
                 return
@@ -2256,6 +2267,12 @@ enum KeyboardReturnAction: Equatable {
     }
     private func discardDetachedHostCompositionForNewInput() throws {
         guard !hostComposition.isEmpty else { return }
+        if let mark = nativeHostMark, let p = proxy(),
+           let docID = mark.base.snapshot.documentID,
+           mark.detectsCorruptedMarkWrite(at: UIKitHostDocument(p).point) {
+            disableNativeMark(for: docID, using: p, preserveComposition: true)
+            return
+        }
         let current = try currentPoint()
         if unboundCompositionPoint == current || hostAnchor?.decision(at: current) == .allowed { return }
         // Some hosts expose *our own* marked pinyin as selectedText. This is
@@ -2343,22 +2360,81 @@ enum KeyboardReturnAction: Equatable {
         guard let p = proxy(), let anchor = hostAnchor,
               anchor.decision(at: point(for: p)) == .allowed else { return }
         let base = anchor.point
+        if let documentID = base.snapshot.documentID, nativeMarkDisabledDocumentIDs.contains(documentID) {
+            nativeHostMark = nil
+            hostMarkPresented = false
+            return
+        }
         let raw = UIKitHostDocument(p).point
-        guard nativeHostMark?.matches(raw) ?? (raw == base) else { return }
+        if let previous = nativeHostMark, previous.detectsCorruptedMarkWrite(at: raw),
+           let documentID = previous.base.snapshot.documentID {
+            disableNativeMark(for: documentID, using: p, preserveComposition: true)
+            return
+        }
+        guard nativeHostMark?.matchesOrLagged(raw) ?? (raw == base) else { return }
         let text = displayCompositionText
         let previous = nativeHostMark
+        var priorSpellings = previous?.base == base ? (previous?.priorSpellings ?? []) : []
+        if let previous, previous.base == base, previous.spelling != text,
+           !priorSpellings.contains(previous.spelling) {
+            priorSpellings.append(previous.spelling)
+            if priorSpellings.count > 6 { priorSpellings.removeFirst(priorSpellings.count - 6) }
+        }
         // Keep the expected spelling even when the immediate readback is
         // still unmarked. Let a delayed first mark settle before probing.
-        let mark = NativeHostMark(base: base, spelling: text, checkedSelection: previous?.checkedSelection ?? false)
+        let mark = NativeHostMark(base: base, spelling: text,
+                                  checkedSelection: previous?.checkedSelection ?? false,
+                                  priorSpellings: priorSpellings)
         nativeHostMark = mark
         applying = true
         p.setMarkedText(text, selectedRange: NSRange(location: text.utf16.count, length: 0))
         applying = false
         let current = UIKitHostDocument(p).point
+        if mark.detectsCorruptedMarkWrite(at: current), let documentID = base.snapshot.documentID {
+            disableNativeMark(for: documentID, using: p, preserveComposition: true)
+            return
+        }
+        if mark.matchesPriorSpelling(at: current) {
+            if let documentID = base.snapshot.documentID, nativeMarkPresentationDocumentID == documentID {
+                hostMarkPresented = true
+            }
+            return
+        }
         if previous != nil {
             _ = checkHostMarkPresentation(mark, at: current, using: p)
         } else {
             updateHostMarkPresentation(mark, at: current)
+        }
+    }
+
+    private func disableNativeMark(for documentID: UUID, using proxy: (any UITextDocumentProxy)?,
+                                   clearCurrentMark: Bool = true,
+                                   preserveComposition: Bool) {
+        if nativeMarkDisabledDocumentIDs.count >= 16, !nativeMarkDisabledDocumentIDs.contains(documentID) {
+            nativeMarkDisabledDocumentIDs.removeAll(keepingCapacity: true)
+        }
+        nativeMarkDisabledDocumentIDs.insert(documentID)
+        if nativeMarkPresentationDocumentID == documentID {
+            nativeMarkPresentationDocumentID = nil
+            if unboundCompositionPoint == nil { try? save() }
+        }
+        if clearCurrentMark, let proxy, nativeHostMark != nil {
+            applying = true
+            proxy.setMarkedText("", selectedRange: NSRange(location: 0, length: 0))
+            applying = false
+        }
+        nativeHostMark = nil
+        hostMarkPresented = false
+        recordCoordinatorLifecycle(.nativeMarkDisabledAfterCorruption, hasDocumentID: true, blockReason: .none)
+        guard preserveComposition, let proxy else { return }
+        let fresh = UIKitHostDocument(proxy).point
+        guard fresh.snapshot.documentID == documentID, !fresh.snapshot.hasSelection else { return }
+        if fresh.canInsertWithoutReplacingSelection {
+            hostAnchor = try? HostEditingAnchor(point: fresh)
+            unboundCompositionPoint = nil
+        } else if fresh.hasOpaqueNonEmptyContext {
+            hostAnchor = nil
+            unboundCompositionPoint = fresh
         }
     }
 
@@ -2367,7 +2443,9 @@ enum KeyboardReturnAction: Equatable {
         var current = raw
         var observedSelection = false
         if !mark.checkedSelection, mark.base.hasText, raw == mark.base,
-           nativeMarkPresentationDocumentID != mark.base.snapshot.documentID {
+           let documentID = mark.base.snapshot.documentID,
+           !nativeMarkDisabledDocumentIDs.contains(documentID),
+           nativeMarkPresentationDocumentID != documentID {
             var checked = mark
             checked.checkedSelection = true
             nativeHostMark = checked
@@ -2378,12 +2456,21 @@ enum KeyboardReturnAction: Equatable {
             applying = true
             proxy.setMarkedText(mark.spelling, selectedRange: NSRange(location: 0, length: length))
             current = document.point
+            if mark.detectsCorruptedMarkWrite(at: current) {
+                applying = false
+                disableNativeMark(for: documentID, using: proxy, preserveComposition: true)
+                return document.point
+            }
             if mark.matches(current) {
                 observedSelection = current.snapshot.hasSelection && mark.isVisible(at: current)
                 proxy.setMarkedText(mark.spelling, selectedRange: NSRange(location: length, length: 0))
                 current = document.point
             }
             applying = false
+            if mark.detectsCorruptedMarkWrite(at: current) {
+                disableNativeMark(for: documentID, using: proxy, preserveComposition: true)
+                return document.point
+            }
         }
         updateHostMarkPresentation(mark, at: current, observedSelection: observedSelection)
         return current
@@ -2416,13 +2503,19 @@ enum KeyboardReturnAction: Equatable {
             throw TranslationFailure.unavailable("输入框已关闭，未写入候选。")
         }
         let raw = UIKitHostDocument(p).point
-        guard mark.matches(raw) else {
+        guard mark.matchesOrLagged(raw) else {
             throw TranslationFailure.unavailable("输入框的拼音位置已改变，未写入候选。")
         }
         applying = true
         defer { applying = false }
         p.setMarkedText("", selectedRange: NSRange(location: 0, length: 0))
-        guard mark.isCleared(at: UIKitHostDocument(p).point) else {
+        let afterClear = UIKitHostDocument(p).point
+        guard mark.isCleared(at: afterClear) else {
+            if let documentID = mark.base.snapshot.documentID,
+               mark.isPresented(at: afterClear) || mark.detectsCorruptedMarkWrite(at: afterClear) {
+                applying = false
+                disableNativeMark(for: documentID, using: p, clearCurrentMark: false, preserveComposition: true)
+            }
             throw TranslationFailure.unavailable("无法确认宿主已清除临时拼音，未写入候选。")
         }
         // If the host never exposed the mark, unmarking could commit opaque
@@ -2851,12 +2944,29 @@ enum KeyboardReturnAction: Equatable {
         }
         if let mark = nativeHostMark, let p = proxy() {
             let raw = UIKitHostDocument(p).point
+            if mark.detectsCorruptedMarkWrite(at: raw), let docID = mark.base.snapshot.documentID {
+                disableNativeMark(for: docID, using: p, preserveComposition: true)
+                refreshHostControls()
+                updateCandidates()
+                return
+            }
+            if mark.matchesPriorSpelling(at: raw) {
+                return
+            }
             let current = checkHostMarkPresentation(mark, at: raw, using: p)
             if mark.matches(current) { return }
         }
         refreshHostControls()
         session?.invalidateHost()
-        if longSpellingNotice == nil || (try? currentPoint()).map({ hostAnchor?.decision(at: $0) == .allowed }) != true {
+        let preserveRibbonFallbackAnchor: Bool = {
+            guard nativeHostMark == nil, !hostComposition.isEmpty,
+                  let current = try? currentPoint(),
+                  let docID = current.snapshot.documentID,
+                  nativeMarkDisabledDocumentIDs.contains(docID) else { return false }
+            return hostAnchor?.decision(at: current) == .allowed
+        }()
+        if !preserveRibbonFallbackAnchor,
+           longSpellingNotice == nil || (try? currentPoint()).map({ hostAnchor?.decision(at: $0) == .allowed }) != true {
             hostAnchor?.invalidate()
         }
         if state == .hostEditing, !lastHostWord.isEmpty {
@@ -3077,7 +3187,7 @@ enum KeyboardReturnAction: Equatable {
     }
     private func point(for p: any UITextDocumentProxy) -> KeyboardInsertionPoint {
         let raw = UIKitHostDocument(p).point
-        if let mark = nativeHostMark, mark.matches(raw) { return mark.base }
+        if let mark = nativeHostMark, mark.matchesOrLagged(raw) { return mark.base }
         return raw
     }
     func translate() {

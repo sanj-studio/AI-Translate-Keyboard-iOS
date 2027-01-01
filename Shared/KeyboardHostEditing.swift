@@ -13,9 +13,19 @@ struct NativeHostMark {
     let base: KeyboardInsertionPoint
     let spelling: String
     var checkedSelection = false
+    /// Earlier spellings sent for this exact `base` during the same composition.
+    /// Used both to tolerate lagged XPC echoes of our own earlier keystrokes
+    /// and to detect hosts that commit instead of replacing marked text.
+    var priorSpellings: [String] = []
 
     func isVisible(at current: KeyboardInsertionPoint) -> Bool {
-        guard let id = base.snapshot.documentID, current.snapshot.documentID == id,
+        matchesSpelling(spelling, at: current, allowSelection: true)
+    }
+
+    private func matchesSpelling(_ expectedSpelling: String, at current: KeyboardInsertionPoint,
+                                 allowSelection: Bool) -> Bool {
+        guard !expectedSpelling.isEmpty,
+              let id = base.snapshot.documentID, current.snapshot.documentID == id,
               (current.snapshot.after ?? "").utf8.elementsEqual((base.snapshot.after ?? "").utf8)
         else { return false }
         let prefix = base.snapshot.before ?? ""
@@ -24,11 +34,12 @@ struct NativeHostMark {
         // from the surrounding context. Match the mark and both boundaries
         // before treating that as our own selection.
         if current.snapshot.hasSelection {
-            return current.snapshot.selected?.utf8.elementsEqual(spelling.utf8) == true &&
+            return allowSelection &&
+                current.snapshot.selected?.utf8.elementsEqual(expectedSpelling.utf8) == true &&
                 before.utf8.elementsEqual(prefix.utf8)
         }
         // hasText may stay false while the only text is an uncommitted mark.
-        let expected = (prefix + spelling).utf8
+        let expected = (prefix + expectedSpelling).utf8
         // UITextDocumentProxy can clip everything before the active mark.
         // A bounded context containing only our spelling is still enough
         // evidence when it is for the same document, has the unchanged
@@ -37,12 +48,54 @@ struct NativeHostMark {
         // text merely ends in the spelling from masquerading as our mark.
         let visible = before.utf8
         return !visible.elementsEqual(prefix.utf8) &&
-            visible.count >= spelling.utf8.count &&
+            visible.count >= expectedSpelling.utf8.count &&
             visible.count <= expected.count && visible.elementsEqual(expected.suffix(visible.count))
+    }
+
+    func matchesPriorSpelling(at current: KeyboardInsertionPoint) -> Bool {
+        guard !priorSpellings.isEmpty, !current.snapshot.hasSelection else { return false }
+        return priorSpellings.contains { matchesSpelling($0, at: current, allowSelection: false) }
     }
 
     func matches(_ current: KeyboardInsertionPoint) -> Bool {
         current == base || isPresented(at: current)
+    }
+
+    func matchesOrLagged(_ current: KeyboardInsertionPoint) -> Bool {
+        matches(current) || matchesPriorSpelling(at: current)
+    }
+
+    /// Detects a controlled/non-replacing host (for example React Native or
+    /// binding-rewriting TextFields) that committed an earlier marked range so
+    /// the next `setMarkedText` appended instead of replacing (e.g. "k" -> "kku").
+    func detectsCorruptedMarkWrite(at current: KeyboardInsertionPoint) -> Bool {
+        guard !spelling.isEmpty,
+              let id = base.snapshot.documentID, current.snapshot.documentID == id,
+              !current.snapshot.hasSelection,
+              (current.snapshot.after ?? "").utf8.elementsEqual((base.snapshot.after ?? "").utf8),
+              !matchesOrLagged(current),
+              let visible = current.snapshot.before, !visible.isEmpty else { return false }
+        let prefix = base.snapshot.before ?? ""
+        let visibleBytes = visible.utf8
+        let spellingBytes = spelling.utf8
+        let candidates = priorSpellings + [spelling]
+        for prior in candidates where !prior.isEmpty {
+            let duplicated = (prior + spelling).utf8
+            if visibleBytes.count >= duplicated.count,
+               visibleBytes.suffix(duplicated.count).elementsEqual(duplicated),
+               !prefix.utf8.suffix(duplicated.count).elementsEqual(duplicated) {
+                return true
+            }
+        }
+        if visibleBytes.starts(with: prefix.utf8) {
+            let delta = visibleBytes.dropFirst(prefix.utf8.count)
+            if delta.count > spellingBytes.count,
+               delta.suffix(spellingBytes.count).elementsEqual(spellingBytes) {
+                let leaked = delta.dropLast(spellingBytes.count)
+                if spellingBytes.starts(with: leaked) { return true }
+            }
+        }
+        return false
     }
 
     func isPresented(at current: KeyboardInsertionPoint) -> Bool {

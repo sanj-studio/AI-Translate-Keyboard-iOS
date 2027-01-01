@@ -143,6 +143,38 @@ struct KeyboardLifecycleRecoveryTests {
             #expect(Set(entry.keys) == expectedKeys)
         }
     }
+
+    @Test func nativeHostMarkToleratesPriorSpellingEchoAndDetectsNonReplacingHost() {
+        let id = UUID()
+        let base = KeyboardInsertionPoint(snapshot: .init(documentID: id, before: "", selected: nil, after: ""), hasText: false)
+        let mark = NativeHostMark(base: base, spelling: "ku", priorSpellings: ["k"])
+
+        // Lagged XPC echo of earlier prefix "k" matches prior spelling without flagging corruption.
+        let lagged = KeyboardInsertionPoint(snapshot: .init(documentID: id, before: "k", selected: nil, after: ""), hasText: true)
+        #expect(mark.matchesPriorSpelling(at: lagged))
+        #expect(mark.matchesOrLagged(lagged))
+        #expect(!mark.detectsCorruptedMarkWrite(at: lagged))
+
+        // Normal replacement "ku" is valid and not flagged as corruption.
+        let valid = KeyboardInsertionPoint(snapshot: .init(documentID: id, before: "ku", selected: nil, after: ""), hasText: true)
+        #expect(mark.matches(valid))
+        #expect(!mark.detectsCorruptedMarkWrite(at: valid))
+
+        // Controlled host committed "k" and appended "ku" -> "kku" triggers corruption detection.
+        let duplicated = KeyboardInsertionPoint(snapshot: .init(documentID: id, before: "kku", selected: nil, after: ""), hasText: true)
+        #expect(!mark.matchesOrLagged(duplicated))
+        #expect(mark.detectsCorruptedMarkWrite(at: duplicated))
+
+        // Unrelated external edit does not falsely trigger mark corruption.
+        let externalEdit = KeyboardInsertionPoint(snapshot: .init(documentID: id, before: "您好", selected: nil, after: ""), hasText: true)
+        #expect(!mark.detectsCorruptedMarkWrite(at: externalEdit))
+
+        // Base already ending in "k" followed by normal mark "ku" ("kku") is valid, not corrupted.
+        let kBase = KeyboardInsertionPoint(snapshot: .init(documentID: id, before: "k", selected: nil, after: ""), hasText: true)
+        let kMark = NativeHostMark(base: kBase, spelling: "ku", priorSpellings: ["k"])
+        #expect(kMark.matches(duplicated))
+        #expect(!kMark.detectsCorruptedMarkWrite(at: duplicated))
+    }
 }
 
 #if !SWIFT_PACKAGE && canImport(UIKit)
@@ -312,6 +344,140 @@ import UIKit
         model.type("B")
         try await Task.sleep(for: .milliseconds(220))
         #expect(model.hostPendingInput?.text == "B" && model.hostPendingInput?.invoked == true && host.writes == 2)
+    }
+
+    private final class ControlledMarkHost: NSObject, UITextDocumentProxy {
+        let documentIdentifier = UUID()
+        @objc var rawIdentifier: NSObject? = NSUUID()
+        var text = ""
+        var marked = ""
+        /// Simulates Spendee / React Native controlled TextFields that wipe
+        /// markedTextRange (committing the previous mark) when syncing state.
+        var commitsPreviousMarkBeforeNextSet = false
+        /// Simulates async XPC readback lag: exposes `overrideBefore` until cleared.
+        var overrideBefore: String?
+        var markCalls = 0
+        var writes = 0
+
+        var hasText: Bool { !(overrideBefore ?? (text + marked)).isEmpty }
+        var documentInputMode: UITextInputMode? { nil }
+        var selectedText: String? { nil }
+        var documentContextBeforeInput: String? { overrideBefore ?? (text + marked) }
+        var documentContextAfterInput: String? { "" }
+
+        func insertText(_ value: String) {
+            writes += 1
+            text += value
+        }
+        func deleteBackward() {
+            if !marked.isEmpty { marked.removeLast() }
+            else if !text.isEmpty { text.removeLast() }
+        }
+        func adjustTextPosition(byCharacterOffset offset: Int) {}
+        func setMarkedText(_ markedText: String, selectedRange: NSRange) {
+            markCalls += 1
+            if commitsPreviousMarkBeforeNextSet && !marked.isEmpty && !markedText.isEmpty {
+                text += marked
+                marked = ""
+            }
+            marked = markedText
+        }
+        func unmarkText() {
+            text += marked
+            marked = ""
+        }
+
+        static func installObjectiveCGetter() throws {
+            let selector = #selector(getter: UITextDocumentProxy.documentIdentifier)
+            let raw = try #require(class_getInstanceMethod(Self.self, #selector(getter: rawIdentifier)))
+            class_replaceMethod(Self.self, selector, method_getImplementation(raw), method_getTypeEncoding(raw))
+        }
+    }
+
+    @Test func controlledHostCommittingMarkedTextTripsCircuitBreakerAndPreservesKuaidi() throws {
+        try ControlledMarkHost.installObjectiveCGetter()
+        let host = ControlledMarkHost()
+        host.commitsPreviousMarkBeforeNextSet = true
+        let local = try makeStore()
+        defer { try? FileManager.default.removeItem(at: local.directory) }
+        let dictionary = try #require(Bundle.main.url(forResource: "dict_pinyin", withExtension: "dat"))
+        var events: [KeyboardLifecycleEvent] = []
+        let model = StandaloneKeyboardCoordinator(
+            proxy: { host },
+            fullAccess: { false },
+            localStore: local,
+            dictionaryURL: dictionary,
+            nativeHostComposition: true,
+            recordLifecycleEvent: { events.append($0) }
+        )
+        model.activate()
+
+        // Type "kuaidi": "k" sets mark, "u" sees "kku" -> circuit breaker clears "ku",
+        // disables further setMarkedText for this document, and keeps "ku" -> "kuaidi" in ribbon.
+        for key in "kuaidi" {
+            model.type(String(key))
+            model.hostChanged()
+        }
+        #expect(model.compositionText == "kuaidi")
+        #expect(model.showsHostCompositionInRibbon)
+        #expect(!model.hostNeedsRebind)
+        #expect(host.text == "k" && host.marked.isEmpty)
+        #expect(events.contains { $0.event == .nativeMarkDisabledAfterCorruption })
+
+        let choice = try #require(model.candidates.first { $0.text == "快递" })
+        model.choose(choice.index, generation: model.candidateGeneration)
+        #expect(host.text == "k快递" && host.writes == 1 && model.compositionText.isEmpty)
+
+        // Next word on the same document skips setMarkedText completely (zero stray letters).
+        let markCallsBeforeNextWord = host.markCalls
+        for key in "nihao" {
+            model.type(String(key))
+            model.hostChanged()
+        }
+        #expect(host.markCalls == markCallsBeforeNextWord)
+        #expect(model.compositionText == "nihao" && model.showsHostCompositionInRibbon)
+        let hello = try #require(model.candidates.first { $0.text == "你好" })
+        model.choose(hello.index, generation: model.candidateGeneration)
+        #expect(host.text == "k快递你好" && host.writes == 2)
+    }
+
+    @Test func laggedXPCPriorPrefixEchoDoesNotInvalidateAnchorOrResetComposition() throws {
+        try ControlledMarkHost.installObjectiveCGetter()
+        let host = ControlledMarkHost()
+        let local = try makeStore()
+        defer { try? FileManager.default.removeItem(at: local.directory) }
+        let dictionary = try #require(Bundle.main.url(forResource: "dict_pinyin", withExtension: "dat"))
+        let model = StandaloneKeyboardCoordinator(
+            proxy: { host },
+            fullAccess: { false },
+            localStore: local,
+            dictionaryURL: dictionary,
+            nativeHostComposition: true,
+            recordLifecycleEvent: { _ in }
+        )
+        model.activate()
+
+        model.type("k")
+        #expect(host.marked == "k")
+        // User types "u" while XPC still lags reporting "k".
+        host.overrideBefore = "k"
+        model.type("u")
+        // Delayed textDidChange from key 1 ("k") arrives after key 2 ("ku") was sent.
+        model.hostChanged()
+        model.hostChanged(selectionChanged: true)
+        #expect(!model.hostNeedsRebind)
+        #expect(model.compositionText == "ku")
+
+        // XPC catches up and user finishes "aidi".
+        host.overrideBefore = nil
+        for key in "aidi" {
+            model.type(String(key))
+            model.hostChanged()
+        }
+        #expect(model.compositionText == "kuaidi" && host.marked == "kuaidi" && !model.hostNeedsRebind)
+        let choice = try #require(model.candidates.first { $0.text == "快递" })
+        model.choose(choice.index, generation: model.candidateGeneration)
+        #expect(host.text == "快递" && host.marked.isEmpty && host.writes == 1)
     }
 }
 #endif

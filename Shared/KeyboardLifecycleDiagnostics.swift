@@ -26,6 +26,7 @@ public struct KeyboardLifecycleEvent: Codable, Equatable, Sendable {
         case reactivatedOnHostCallback
         case opaqueContextCompositionFallback
         case opaqueContextWriteFallback
+        case nativeMarkDisabledAfterCorruption
         case inputBlocked
     }
 
