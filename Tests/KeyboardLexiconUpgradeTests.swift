@@ -51,11 +51,24 @@ import Testing
             print("SINGLE_SYLLABLE_PUBLIC \(spelling): \(Array(candidates.prefix(12)))")
             #expect(candidates.count > 6)
             let firstPhrase = try #require(candidates.firstIndex { $0.count > 1 })
-            #expect(firstPhrase > 0)
+            #expect((3...5).contains(firstPhrase))
             #expect(candidates[..<firstPhrase].allSatisfy { $0.count == 1 })
             // Candidates are still accessible by the displayed index.
             let character = try #require(decoder.candidates.first { $0.text == (spelling == "kuai" ? "快" : "先") })
             #expect(decoder.chooseCandidate(at: character.index) == character.text)
+        }
+        // High-weight multi-syllable words on single-syllable spellings surface on the first page.
+        for (spelling, expectedWord) in [
+            ("xian", "西安"), ("jie", "饥饿"), ("tian", "提案"),
+            ("kuai", "酷爱"), ("lian", "立案"), ("jue", "巨额"), ("yuan", "预案")
+        ] {
+            decoder.reset()
+            #expect(decoder.typeASCII(spelling))
+            let firstPage = decoder.candidatePage(offset: 0, limit: 6)
+            #expect(firstPage.contains { $0.text == expectedWord },
+                    "Expected \(expectedWord) on first page for \(spelling), got \(firstPage.map(\.text))")
+            let target = try #require(firstPage.first { $0.text == expectedWord })
+            #expect(decoder.chooseCandidate(at: target.index) == expectedWord)
         }
         // A user-confirmed phrase is allowed ahead of the default characters.
         decoder.reset()

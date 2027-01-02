@@ -4,6 +4,11 @@ import SQLite3
 /// Wanxiang supplies whole words and corpus weights. The native decoder still
 /// owns partial choices, abbreviations, sentence decoding and continuation.
 @MainActor final class PinyinLexicon {
+    struct Match: Equatable, Sendable {
+        let word: String
+        let weight: Int64
+    }
+
     static let bundled = Bundle.main.url(forResource: "wanxiang-pinyin", withExtension: "sqlite")
     private final class Connection {
         let database: OpaquePointer
@@ -54,6 +59,10 @@ import SQLite3
     init(url: URL) { self.url = url }
 
     func words(for pinyin: String, learning: PinyinSelectionCounts.Snapshot, allowCompletion: Bool) -> [String] {
+        matches(for: pinyin, learning: learning, allowCompletion: allowCompletion).map(\.word)
+    }
+
+    func matches(for pinyin: String, learning: PinyinSelectionCounts.Snapshot, allowCompletion: Bool) -> [Match] {
         guard pinyin.utf8.count >= 3, pinyin.utf8.count <= 63,
               let spelling = Self.spelling(pinyin), let connection else { return [] }
         let query = connection.lookup
@@ -61,24 +70,28 @@ import SQLite3
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
         guard sqlite3_bind_text(query, 1, spelling.key, -1, transient) == SQLITE_OK,
               sqlite3_bind_int64(query, 2, spelling.boundary) == SQLITE_OK else { return [] }
-        var matches: [(word: String, score: Double)] = []
+        var matches: [(match: Match, score: Double)] = []
         while sqlite3_step(query) == SQLITE_ROW {
             guard let bytes = sqlite3_column_text(query, 0) else { continue }
             let word = String(cString: bytes)
-            let weight = Double(sqlite3_column_int64(query, 1))
-            matches.append((word, log1p(weight) + learning.legacyWeight(for: pinyin, word: word)))
+            let weight = sqlite3_column_int64(query, 1)
+            let score = log1p(Double(weight)) + learning.legacyWeight(for: pinyin, word: word)
+            matches.append((Match(word: word, weight: weight), score))
         }
         let exact = matches.sorted { lhs, rhs in
-            lhs.score == rhs.score ? lhs.word < rhs.word : lhs.score > rhs.score
-        }.map(\.word)
+            lhs.score == rhs.score ? lhs.match.word < rhs.match.word : lhs.score > rhs.score
+        }.map(\.match)
         // Keep normal exact rankings intact and avoid wide scans on short,
         // already productive spellings. Incomplete words appear after exact
         // matches and before the native fallback.
         guard allowCompletion, (4...62).contains(spelling.key.utf8.count), exact.count < 6,
               let prefix = connection.prefix else { return exact }
         let predicted = completions(of: spelling, using: prefix, transient: transient)
-        let known = Set(exact)
-        return exact + predicted.filter { !known.contains($0) }.prefix(exact.isEmpty ? 6 : 3)
+        let known = Set(exact.map(\.word))
+        let completionMatches = predicted.filter { !known.contains($0) }
+            .prefix(exact.isEmpty ? 6 : 3)
+            .map { Match(word: $0, weight: 0) }
+        return exact + completionMatches
     }
 
     private func completions(of spelling: (key: String, boundary: Int64), using query: OpaquePointer,

@@ -73,6 +73,7 @@ public enum LocalPinyinFailure: Error, LocalizedError {
     private let learning: PinyinSelectionCounts?
     private var learned = PinyinSelectionCounts.Snapshot()
     private var wholeWords: [String] = []
+    private var wholeWordWeights: [Int64] = []
     private var nativeDuplicates: [Int] = []
     private var promotedIndices: [Int] = []
     private var promotedInBaseOrder: [Int] = []
@@ -308,7 +309,7 @@ public enum LocalPinyinFailure: Error, LocalizedError {
     }
 
     private func clearCandidateOrder() {
-        wholeWords = []; nativeDuplicates = []; promotedIndices = []; promotedInBaseOrder = []
+        wholeWords = []; wholeWordWeights = []; nativeDuplicates = []; promotedIndices = []; promotedInBaseOrder = []
     }
 
     private func clearT9State() {
@@ -526,14 +527,38 @@ public enum LocalPinyinFailure: Error, LocalizedError {
         }
 
         if hasSingleSyllableTopMatch {
-            for match in lexiconMatches where match.weight >= 50_000 {
+            let leadingSingleCharLimit = 4
+            var exactSingleChars: [(text: String, consumedDigits: Int, pinyin: String)] = []
+            var prefixSingleChars: [(text: String, consumedDigits: Int, pinyin: String)] = []
+            var nativeMultiCharFull: [(text: String, consumedDigits: Int, pinyin: String)] = []
+            for item in nativeItems {
+                if item.consumedDigits == cleanCount && item.text.unicodeScalars.count == 1 {
+                    if item.pinyin.utf8.count == cleanCount {
+                        exactSingleChars.append(item)
+                    } else {
+                        prefixSingleChars.append(item)
+                    }
+                } else if item.consumedDigits == cleanCount && item.text.unicodeScalars.count > 1 {
+                    nativeMultiCharFull.append(item)
+                }
+            }
+            for item in exactSingleChars.prefix(leadingSingleCharLimit) {
+                appendItem(item)
+            }
+            for match in lexiconMatches where match.weight >= 10_000 {
                 appendItem((text: match.word, consumedDigits: cleanCount, pinyin: match.spelling))
             }
-            for item in nativeItems where item.consumedDigits == cleanCount && item.text.unicodeScalars.count == 1 {
+            for item in nativeMultiCharFull {
+                appendItem(item)
+            }
+            for item in exactSingleChars.dropFirst(leadingSingleCharLimit) {
                 appendItem(item)
             }
             for match in lexiconMatches {
                 appendItem((text: match.word, consumedDigits: cleanCount, pinyin: match.spelling))
+            }
+            for item in prefixSingleChars {
+                appendItem(item)
             }
             for item in nativeItems {
                 appendItem(item)
@@ -602,9 +627,12 @@ public enum LocalPinyinFailure: Error, LocalizedError {
         clearCandidateOrder()
         let decodedAll = aict_py_decoded_length(handle) == pinyin.utf8.count
         let syllables = aict_py_spelling_count(handle)
-        // A complete single syllable keeps its original character ordering.
-        wholeWords = choices.isEmpty ? lexicon?.words(for: pinyin, learning: learned,
+        // A complete single syllable keeps a few top single characters first, then
+        // interleaves high-weight whole-word phrases before remaining characters.
+        let lexiconMatches = choices.isEmpty ? lexicon?.matches(for: pinyin, learning: learned,
             allowCompletion: !decodedAll || syllables != 1) ?? [] : []
+        wholeWords = lexiconMatches.map(\.word)
+        wholeWordWeights = lexiconMatches.map(\.weight)
         if !wholeWords.isEmpty, decodedAll {
             let matches = Set(wholeWords)
             // The native decoder puts full matches before partial matches.
@@ -625,6 +653,7 @@ public enum LocalPinyinFailure: Error, LocalizedError {
         var seen = Set<String>()
         var matches: [(index: Int, weight: Double)] = []
         var characters: [Int] = []
+        var highWeightWholeWords: [Int] = []
         for index in 0..<candidateCount {
             guard let word = baseCandidateText(at: index) else { continue }
             let key = latest != nil || !weights.isEmpty ? PinyinSelectionCounts.digest(word) : nil
@@ -635,12 +664,18 @@ public enum LocalPinyinFailure: Error, LocalizedError {
             } else if preferCharacters && word.unicodeScalars.count == 1,
                       word.unicodeScalars.allSatisfy({ (0x3400...0x9FFF).contains($0.value) }) {
                 characters.append(index)
+            } else if preferCharacters && index < wholeWordWeights.count && wholeWordWeights[index] >= 1_000 {
+                highWeightWholeWords.append(index)
             }
         }
         let learnedFirst = matches.sorted {
             $0.weight == $1.weight ? $0.index < $1.index : $0.weight > $1.weight
         }.map(\.index)
-        promotedIndices = [latestIndex].compactMap { $0 } + learnedFirst + characters
+        let leadingCharacterCount = 4
+        promotedIndices = [latestIndex].compactMap { $0 } + learnedFirst +
+            Array(characters.prefix(leadingCharacterCount)) +
+            highWeightWholeWords +
+            Array(characters.dropFirst(leadingCharacterCount))
         promotedInBaseOrder = promotedIndices.sorted()
     }
     private static func isPinyin(_ text: String) -> Bool {

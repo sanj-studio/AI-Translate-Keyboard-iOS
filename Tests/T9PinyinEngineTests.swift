@@ -65,6 +65,15 @@ import Testing
         #expect(zhongTop.prefix(3).contains("中"))
         engine.reset()
 
+        // 9426 -> 西安 should appear directly on the first page without manual syllable split
+        #expect(engine.typeT9("9426"))
+        let xianTop = engine.candidatePage(offset: 0, limit: 6)
+        #expect(xianTop.contains { $0.text == "西安" },
+                "Expected 西安 on first page for T9 9426, got \(xianTop.map(\.text))")
+        let xianCandidate = try #require(xianTop.first { $0.text == "西安" })
+        #expect(engine.chooseCandidate(at: xianCandidate.index) == "西安")
+        engine.reset()
+
         // Multi-word sentence via C++ Beam-Viterbi: 965468426 -> 我今天
         #expect(engine.typeT9("965468426"))
         let sentenceTop = engine.candidatePage(offset: 0, limit: 8).map(\.text)
