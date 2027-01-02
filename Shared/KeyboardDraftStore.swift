@@ -95,8 +95,12 @@ public struct KeyboardDraftStore: Sendable {
         }
     }
     private func writeDraft(_ value: SavedKeyboardDraft) throws {
+        var sanitized = value
+        if sanitized.hostPendingInput?.documentID == nil {
+            sanitized.hostPendingInput = nil
+        }
         let file = directory.appendingPathComponent("draft.json")
-        try JSONEncoder().encode(value).write(to: file, options: .atomic)
+        try JSONEncoder().encode(sanitized).write(to: file, options: .atomic)
         #if os(iOS)
         try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: file.path)
         #endif

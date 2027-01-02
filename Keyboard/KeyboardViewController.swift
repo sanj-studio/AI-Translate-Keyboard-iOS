@@ -146,7 +146,10 @@ import SwiftUI
         }
     }
     private func handleWindowAttachmentIfNeeded() {
-        _ = applyLifecycleTransition { $0.windowDidAttach(isViewLoaded: isViewLoaded, hasWindow: hasAttachedWindow) }
+        let effect = applyLifecycleTransition { $0.windowDidAttach(isViewLoaded: isViewLoaded, hasWindow: hasAttachedWindow) }
+        if hostIsActive && hasAttachedWindow && !effect.shouldRefresh {
+            standalone?.refreshHostControls()
+        }
     }
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
@@ -227,6 +230,8 @@ import SwiftUI
         }
         if effect.shouldRefresh {
             refresh()
+        } else if hostIsActive && hasAttachedWindow && effect.diagnosticEvent != nil {
+            standalone?.refreshHostControls()
         }
         if effect.shouldStartTimer {
             startRefreshTimer()

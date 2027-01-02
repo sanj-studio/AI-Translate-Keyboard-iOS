@@ -48,7 +48,6 @@ struct StandaloneKeyboardPanel: View {
 
     private var isHost: Bool { model.state == .hostEditing }
     private var isWaiting: Bool { model.recentMode ? model.recent.working : model.state == .translating }
-    private var translationAvailable: Bool { model.recentMode ? model.recent.canTranslate : model.canTranslate }
     private var hasInput: Bool { !model.committedText.isEmpty || !model.compositionText.isEmpty }
     // A host write with incomplete readback is reviewed in the compact candidate
     // strip. It must never replace the key grid merely because UITextDocumentProxy
@@ -307,7 +306,7 @@ struct StandaloneKeyboardPanel: View {
             .accessibilityLabel(model.inlineWorking ? "正在翻译，点按取消" : "发送翻译")
             .accessibilityAddTraits(!receiving ? .isSelected : [])
             .disabled(!receiving && !model.inlineWorking &&
-                      (!translationAvailable || model.languagePicker || hostToolsOpen || candidateDisclosure.isExpanded))
+                      (model.languagePicker || hostToolsOpen || candidateDisclosure.isExpanded))
             .captureKeyboardTestFrame("draft.translate")
 
             Button(action: selectReceiveToolbar) {
@@ -727,11 +726,8 @@ struct StandaloneKeyboardPanel: View {
                         .padding(.trailing, 8)
                         .accessibilityIdentifier("draft.composition")
                 }
-                if needsRebind && !model.foreignHostComposition && !disclosure.isExpanded {
-                    Button("确认当前光标") { model.rebindHostComposition() }
-                        .accessibilityIdentifier("draft.hostRebind")
-                } else if isHost, model.inlineSendNotice == nil, model.semanticEmojiOffer == nil,
-                          sentTranslationRibbonOffer == nil, presentedCandidates.isEmpty, let warning = visibleNotice {
+                if isHost, model.inlineSendNotice == nil, model.semanticEmojiOffer == nil,
+                   sentTranslationRibbonOffer == nil, presentedCandidates.isEmpty, let warning = visibleNotice {
                     Text(warning).font(.system(size: 11)).lineLimit(1)
                         .accessibilityIdentifier("draft.notice")
                 }
@@ -1020,10 +1016,7 @@ struct StandaloneKeyboardPanel: View {
                     .accessibilityLabel("插入拼音音节分隔符")
                 }
                 if isHost {
-                    if needsRebind && !model.foreignHostComposition {
-                        Button("确认当前光标") { model.rebindHostComposition() }
-                            .accessibilityIdentifier("draft.hostRebind")
-                    } else if model.compositionText.isEmpty {
+                    if model.compositionText.isEmpty {
                         cursorKey("chevron.left", id: "draft.cursorLeft", offset: -1, height: 34)
                         cursorKey("chevron.right", id: "draft.cursorRight", offset: 1, height: 34)
                     }

@@ -830,11 +830,11 @@ import UIKit
         host.rawIdentifier = NSUUID(); model.hostChanged()
         #expect(reads == 0 && host.writes == 0)
         model.type("n")
-        model.deactivate(); model.activate()
-        #expect(model.compositionText == "n")
         model.pasteText()
         #expect(model.compositionText == "n" && reads == 0 && host.writes == 0)
-        model.backspace(); model.pasteText()
+        model.deactivate(); model.activate()
+        #expect(model.compositionText.isEmpty && !model.hostNeedsRebind && !model.foreignHostComposition && model.candidates.isEmpty)
+        model.pasteText()
         #expect(host.text == "普通粘贴" && reads == 1 && host.writes == 1)
         #expect(traces.map(\.outcome) == [.documentUnavailable, .composing, .inserted])
     }
@@ -856,24 +856,21 @@ import UIKit
         model.activate()
         for key in "ni" { model.type(String(key)) }
         #expect(original.marked == "ni")
-        let originalOwner = try #require(local.load()?.hostDocumentID)
+        #expect(try local.load()?.hostPinyin == nil)
         focused = destination
         model.hostChanged(selectionChanged: true)
-        #expect(model.foreignHostComposition)
+        #expect(!model.foreignHostComposition && !model.hostNeedsRebind && model.compositionText.isEmpty && model.candidates.isEmpty)
         #expect(model.canTranslate)
         model.pasteText()
         #expect(traces.map(\.outcome) == [.inserted])
-        #expect(traces.last?.atClick.compositionScope == .otherDocument)
+        #expect(traces.last?.atClick.compositionScope == KeyboardToolbarPasteTrace.CompositionScope.none)
         #expect(destination.text == "前https://example.com/后" && destination.writes == 1 && destination.deletes == 0)
-        #expect(original.text == "旧" && original.marked == "ni" && original.writes == 0 && reads == 1)
-        #expect(try local.load()?.hostPinyin?.pinyin == "ni")
-        #expect(try local.load()?.hostDocumentID == originalOwner)
+        #expect(original.text == "旧" && original.marked.isEmpty && original.writes == 0 && reads == 1)
+        #expect(try local.load()?.hostPinyin == nil)
         focused = original
         model.hostChanged(selectionChanged: true)
-        #expect(!model.canTranslate)
-        model.pasteText()
-        #expect(traces.last?.outcome == .composing && reads == 1 && original.writes == 0)
-        #expect(traces.last?.atClick.compositionScope == .currentOrUnverified)
+        #expect(!model.foreignHostComposition && !model.hostNeedsRebind && model.compositionText.isEmpty)
+        #expect(model.canTranslate)
     }
 
     @Test func webURLPasteKeepsQueryAndInsertsOnceAtTheVerifiedCaret() throws {
@@ -1154,8 +1151,7 @@ import UIKit
         model.acknowledgeHostInput(wasInserted: true, token: pendingA.token)
         #expect(model.hostPendingInput == nil)
 
-        // retryHostInput preserves isExplicitToolbarPaste so retrying a bounded
-        // long paste writes once and never re-enters a hostPendingInput loop.
+        // Persisted hostPendingInput on disk must never be restored across background.
         let longPaste = String(repeating: "重试保留标志长文本🙂。\n", count: 120) + "重试末尾验证。"
         first.acceptsWrites = true
         first.contextLimit = 96
@@ -1167,16 +1163,15 @@ import UIKit
         let reopened = StandaloneKeyboardCoordinator(proxy: { first }, fullAccess: { true }, localStore: local,
             readClipboardForExplicitEntry: { clipboard })
         reopened.activate()
-        let recovered = try #require(reopened.hostPendingInput)
-        #expect(recovered.isExplicitToolbarPaste == true && !recovered.invoked)
+        #expect(reopened.hostPendingInput == nil && reopened.activeHostPendingInput == nil)
+        // Explicit paste on reopened coordinator writes once and never re-enters a hostPendingInput loop.
         let writesBefore = first.writes
-        reopened.retryHostInput(token: recovered.token)
+        clipboard = longPaste
+        reopened.pasteText()
         #expect(first.writes == writesBefore + 1)
         #expect(reopened.hostPendingInput == nil && reopened.activeHostPendingInput == nil)
         #expect(try local.load()?.hostPendingInput == nil)
         #expect(reopened.notice.isEmpty)
-        // Even a repeated paste with identical text right after retry does not loop.
-        clipboard = longPaste
         reopened.pasteText()
         #expect(first.writes == writesBefore + 2 && reopened.hostPendingInput == nil && reopened.notice.isEmpty)
     }
@@ -1664,9 +1659,11 @@ import UIKit
         for _ in 0..<3 { model.backspace() }
         #expect(host.marked == "dian" && host.deletes == 0)
         model.prepareForHostDisappearance(); model.deactivate()
+        #expect(host.marked.isEmpty)
         let reopened = try numberPrefixKeyboard(proxy: { host }, store: local)
-        #expect(reopened.compositionText == "dian" && host.text == "2" + first.text + "A")
-        reopened.rebindHostComposition()
+        #expect(reopened.compositionText.isEmpty && !reopened.hostNeedsRebind && !reopened.foreignHostComposition)
+        #expect(reopened.candidates.isEmpty && host.text == "2" + first.text + "A")
+        for letter in "dian" { reopened.typeLetter(String(letter)) }
         #expect(!reopened.showsHostCompositionInRibbon && host.marked == "dian")
         let generation = reopened.candidateGeneration
         let page = reopened.candidatePresentationPage(offset: 0, limit: 24, generation: generation)
@@ -1702,8 +1699,9 @@ import UIKit
         model.typeLetter("d")
         model.hostChanged()
         #expect(host.markWrites == 2 && host.markSelectionProbes == 1, "Never restore the caret in a different document.")
+        #expect(model.compositionText.isEmpty && !model.hostNeedsRebind && !model.foreignHostComposition)
         model.space()
-        #expect(host.text == "2" && host.writes == 1 && host.deletes == 0)
+        #expect(host.text == "2 " && host.writes == 2 && host.deletes == 0)
     }
 
     private func numberPrefixKeyboard(proxy: @escaping () -> (any UITextDocumentProxy)?,
@@ -1912,7 +1910,7 @@ import UIKit
         // Simulate a host switch without UIKit's disappearance callback.
         current = second
         model.hostChanged(selectionChanged: true)
-        #expect(model.foreignHostComposition)
+        #expect(!model.foreignHostComposition && !model.hostNeedsRebind && model.compositionText.isEmpty)
         model.type("h"); model.type("a")
         #expect(model.compositionText == "ha" && second.marked == "ha")
         #expect(!model.hostNeedsRebind)
@@ -1972,7 +1970,7 @@ import UIKit
         for key in "ni" { model.type(String(key)) }
         model.prepareForHostDisappearance()
         focused = second; model.hostChanged(selectionChanged: true)
-        #expect(model.foreignHostComposition && model.compositionText.isEmpty)
+        #expect(!model.foreignHostComposition && !model.hostNeedsRebind && model.compositionText.isEmpty)
         #expect(first.text == "甲" && first.marked.isEmpty && first.writes == 0)
         #expect(second.text == "乙" && second.writes == 0)
         if emojiFirst {
@@ -2001,7 +1999,7 @@ import UIKit
         let restored = StandaloneKeyboardCoordinator(proxy: { host }, fullAccess: { false }, localStore: store,
             dictionaryURL: dictionary)
         restored.activate()
-        #expect(restored.compositionText == "n" && restored.hostNeedsRebind)
+        #expect(restored.compositionText.isEmpty && !restored.hostNeedsRebind && !restored.foreignHostComposition && restored.candidates.isEmpty)
         for key in "nihao" { restored.type(String(key)) }
         #expect(restored.compositionText == "nihao" && host.writes == 0)
         let choice = try #require(restored.candidates.first(where: { $0.text == "你好" }))
@@ -2218,6 +2216,87 @@ import UIKit
         try await Task.sleep(for: .milliseconds(520))
         model.finishBackspacePress(acceptTap: true)
         #expect(host.deletes == 1 && host.text == "甲乙丙丁")
+    }
+
+    @Test func disappearanceAndDeactivateEraseUnconfirmedPinyinAndNeverPersistOrRebind() throws {
+        try Host.installObjectiveCGetter()
+        let host = Host(), local = try store()
+        defer { try? FileManager.default.removeItem(at: local.directory) }
+        host.text = "聊天前文"; host.acceptsMarks = true
+        let dictionary = try #require(Bundle.main.url(forResource: "dict_pinyin", withExtension: "dat"))
+        let model = StandaloneKeyboardCoordinator(proxy: { host }, fullAccess: { false }, localStore: local,
+            dictionaryURL: dictionary, nativeHostComposition: true)
+        model.activate()
+        for key in "jifen" { model.type(String(key)) }
+        #expect(model.compositionText == "jifen" && !model.candidates.isEmpty && host.marked == "jifen")
+        #expect(try local.load()?.hostPinyin == nil)
+
+        model.prepareForHostDisappearance()
+        model.deactivate()
+        #expect(host.marked.isEmpty)
+        #expect(model.hostComposition.isEmpty && model.compositionText.isEmpty && model.candidates.isEmpty)
+        #expect(!model.hostNeedsRebind && !model.foreignHostComposition)
+        #expect(try local.load()?.hostPinyin == nil)
+
+        // Even if a legacy draft on disk contains hostPinyin or hostPendingInput,
+        // activate()/restore() must ignore both and start clean.
+        let docID = try #require(UIKitHostDocument.identifier(of: host))
+        let legacy = SavedKeyboardDraft(
+            buffer: .init(),
+            pinyin: nil,
+            englishMode: false,
+            interactionState: .hostEditing,
+            hostPinyin: .init(pinyin: "jifen"),
+            hostDocumentID: docID,
+            hostPendingInput: .init(text: "遗留锁", documentID: docID, invoked: false)
+        )
+        try local.save(legacy)
+        let reopened = StandaloneKeyboardCoordinator(proxy: { host }, fullAccess: { false }, localStore: local,
+            dictionaryURL: dictionary, nativeHostComposition: true)
+        reopened.activate()
+        #expect(reopened.hostComposition.isEmpty && reopened.compositionText.isEmpty)
+        #expect(reopened.candidates.isEmpty && !reopened.hostNeedsRebind && !reopened.foreignHostComposition)
+        #expect(reopened.hostPendingInput == nil && reopened.activeHostPendingInput == nil)
+    }
+
+    @Test func nilDocumentIDPendingInputNeverPersistsOrGloballyLocksFields() throws {
+        try Host.installObjectiveCGetter()
+        let host = Host(), local = try store()
+        defer { try? FileManager.default.removeItem(at: local.directory) }
+        let docID = try #require(UIKitHostDocument.identifier(of: host))
+        let nilPending = SavedHostInput(text: "未知框", documentID: nil, invoked: false)
+        try local.save(.init(buffer: .init(), pinyin: nil, englishMode: true,
+                             interactionState: .hostEditing, hostDocumentID: docID,
+                             hostPendingInput: nilPending))
+        #expect(try local.load()?.hostPendingInput == nil)
+
+        let model = StandaloneKeyboardCoordinator(proxy: { host }, fullAccess: { false }, localStore: local)
+        model.activate()
+        model.toggleEnglish()
+        model.hostPendingInput = nilPending
+        #expect(model.activeHostPendingInput == nil && !model.hasActiveHostPendingInput)
+        model.type("A")
+        #expect(host.text == "A" && host.writes == 1)
+    }
+
+    @Test func delayedHostWriteRecheckClearsPendingInputEvenWhenSnapshotDiffers() async throws {
+        try Host.installObjectiveCGetter()
+        let host = Host(), local = try store()
+        defer { try? FileManager.default.removeItem(at: local.directory) }
+        host.text = "前文"
+        host.delayedPostWriteContextReads = 2
+        let dictionary = try #require(Bundle.main.url(forResource: "dict_pinyin", withExtension: "dat"))
+        let model = StandaloneKeyboardCoordinator(proxy: { host }, fullAccess: { false }, localStore: local,
+            dictionaryURL: dictionary)
+        model.activate()
+        for key in "ni" { model.type(String(key)) }
+        let choice = try #require(model.candidates.first(where: { $0.text == "你" }))
+        model.choose(choice.index, generation: model.candidateGeneration)
+        for _ in 0..<30 {
+            if model.hostPendingInput == nil { break }
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        #expect(host.text == "前文你" && model.hostPendingInput == nil && model.activeHostPendingInput == nil)
     }
 }
 #endif

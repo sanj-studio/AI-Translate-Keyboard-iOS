@@ -139,7 +139,7 @@ import Testing
             let model = coordinator(store, dictionary, host)
             #expect(model.state == .aiComposing, "The explicit saved input choice wins over the legacy draft snapshot")
             #expect(model.draft.committedText == "PUBLIC_AI_DRAFT")
-            #expect(model.hostComposition == "mingtian", "Changing the default must not erase owned pending spelling")
+            #expect(model.hostComposition.isEmpty, "Legacy persisted hostPinyin must never be restored")
             #expect(host.text == "HOST<>" && host.writes.isEmpty && host.deletes == 0)
         }
     }
